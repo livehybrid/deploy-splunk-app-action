@@ -35,7 +35,7 @@ Builds a UCC add-on with `ucc-gen`, packages it as a tarball versioned
 |-------|-------------|----------|---------|
 | `python-version` | Python that runs `ucc-gen`; pip vendors libraries for this interpreter, so match the runtime. | No | `3.13` |
 | `runtime-python` | Python the add-on runs on in Splunk (`python.required`). | No | `3.13` |
-| `check-vendored-python` | `require`, `warn` or `off`: vendored libraries must admit `runtime-python` (Requires-Python) and carry no compiled extension for another Python. | No | `warn` |
+| `check-vendored-python` | `require`, `warn` or `off`: vendored libraries must admit `runtime-python` (Requires-Python) and carry no compiled extension for another Python. | No | `require` |
 
 Every supported Splunk (10.4+) runs add-ons on Python 3.13. An add-on built on 3.9
 ships 3.9 wheels: grpcio (pulled in by solnlib's OpenTelemetry exporter) arrives as
@@ -53,7 +53,6 @@ jobs:
     steps:
       - uses: livehybrid/deploy-splunk-app-action@v1
         with:
-          check-vendored-python: require
 ```
 
 If you need control over the build (a different app directory, permission
