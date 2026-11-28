@@ -4,13 +4,18 @@ on:
       tags:
         required: true
         type: string
+      runs-on:
+        # Optional runner label, e.g. a private repo's self-hosted runner (hosted minutes are billed there).
+        required: false
+        type: string
+        default: ubuntu-latest
     secrets:
       token:
         required: true
 jobs:
     convert-tags:
         name: Convert Included Tags to Matrix Format
-        runs-on: ubuntu-latest
+        runs-on: ${{ inputs.runs-on }}
         outputs:
           matrix-tags: ${{ steps.convert.outputs.matrix-tags }}
         steps:
@@ -23,7 +28,7 @@ jobs:
               echo "matrix-tags=$matrix" >> $GITHUB_OUTPUT
 
     appinspect:
-      runs-on: ubuntu-latest
+      runs-on: ${{ inputs.runs-on }}
       needs: convert-tags
       strategy:
         fail-fast: false
