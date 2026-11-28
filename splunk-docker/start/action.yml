@@ -1,0 +1,86 @@
+name: Start Splunk and wait for health
+description: >-
+  Resolve a Splunk version (e.g. 10.6) to its splunk/splunk image, optionally widen the staged
+  app's permissions for the container's splunk user, then `docker compose up --wait` so every
+  service with a healthcheck (Splunk, mocks, proxies) is healthy before the step returns.
+  Extra compose variables (mock URLs, API bases) pass through the calling step's env.
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  version:
+    description: Splunk version to run, usually matrix.splunk (10.4, 10.6). Resolved like splunk-versions.
+    required: false
+    default: ""
+  image-tag:
+    description: Exact splunk/splunk tag, skipping resolution. Use version instead where possible.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the compose file.
+    required: false
+    default: docker
+  compose-args:
+    description: Extra arguments before `up`, e.g. "-f docker-compose.yml -f docker-compose.ci.yml".
+    required: false
+    default: ""
+  wait-timeout:
+    description: Seconds to wait for every healthcheck.
+    required: false
+    default: "360"
+  app-dir:
+    description: Staged app directory to chmod -R before start (the container's splunk user has another uid). Empty skips.
+    required: false
+    default: ""
+  app-dir-mode:
+    description: Mode for app-dir. 777 when Splunk must write local/ into a bind mount, 755 when it only reads.
+    required: false
+    default: "777"
+  quiet:
+    description: "true hides compose output (for live jobs whose logs are kept short)."
+    required: false
+    default: "false"
+
+outputs:
+  image:
+    description: The splunk/splunk tag that was started.
+    value: ${{ steps.img.outputs.image }}
+
+runs:
+  using: composite
+  steps:
+    - id: img
+      shell: bash
+      env:
+        IN_VERSION: ${{ inputs.version }}
+        IN_TAG: ${{ inputs.image-tag }}
+      run: |
+        if [ -n "$IN_TAG" ]; then img="$IN_TAG"
+        elif [ -n "$IN_VERSION" ]; then
+          img=$(python3 "$GITHUB_ACTION_PATH/../../scripts/splunk_versions.py" "$GITHUB_ACTION_PATH/../../splunk-versions.json" --resolve "$IN_VERSION" | sed -n 's/^image=//p')
+        else echo "::error::set version or image-tag"; exit 1; fi
+        [ -n "$img" ] || { echo "::error::could not resolve Splunk $IN_VERSION"; exit 1; }
+        echo "image=$img" >> "$GITHUB_OUTPUT"
+    - if: inputs.app-dir != ''
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+        MODE: ${{ inputs.app-dir-mode }}
+      run: chmod -R "$MODE" "$APP_DIR"
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SPLUNK_IMAGE_TAG: ${{ steps.img.outputs.image }}
+        SPLUNK_IMAGE: splunk/splunk:${{ steps.img.outputs.image }}
+        COMPOSE_ARGS: ${{ inputs.compose-args }}
+        WAIT: ${{ inputs.wait-timeout }}
+        QUIET: ${{ inputs.quiet }}
+      run: |
+        # shellcheck disable=SC2086
+        if [ "$QUIET" = true ]; then
+          docker compose $COMPOSE_ARGS up -d --wait --wait-timeout "$WAIT" >/dev/null 2>&1 || { docker compose $COMPOSE_ARGS ps; exit 1; }
+        else
+          docker compose $COMPOSE_ARGS up -d --wait --wait-timeout "$WAIT"
+        fi
+        # Later steps (tests, logs, teardown) interpolate the same compose file.
+        { echo "SPLUNK_IMAGE_TAG=$SPLUNK_IMAGE_TAG"; echo "SPLUNK_IMAGE=$SPLUNK_IMAGE"; } >> "$GITHUB_ENV"
+        echo "Splunk image: $SPLUNK_IMAGE ($(docker image inspect --format '{{index .RepoDigests 0}}' "$SPLUNK_IMAGE" 2>/dev/null || echo 'digest unknown'))"

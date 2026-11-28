@@ -1,0 +1,7 @@
+{
+  "_comment": "Single source of the Splunk versions the estate supports (William, 2026-11-28). CI tests every entry of 'test'; Splunkbase lists 'splunkbase'. Floor changes are one edit here, then a v1 release.",
+  "floor": "10.4",
+  "test": ["10.4", "10.6"],
+  "splunkbase": ["10.6", "10.5", "10.4"],
+  "fallback_images": {"10.4": "10.4.6", "10.6": "10.6.2.5"}
+}

@@ -27,7 +27,7 @@ jobs:
       # any failure. That made the API-side waiver mechanism impossible for every
       # consumer of this workflow: a repo could waive a finding for the CLI legs
       # and still have this job go red on a file it had actually committed.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: dist

@@ -1,0 +1,44 @@
+name: Inputs ran on the expected Python
+description: >-
+  Fail unless splunkd launched the app's inputs, and launched every one of them on the expected
+  interpreter. Read from splunkd's own ExecProcessor log, not from anything the app reports.
+  Every supported Splunk (10.4+) honours python.required = 3.13.
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  container:
+    description: Splunk container name.
+    required: true
+  app:
+    description: App directory name under etc/apps.
+    required: true
+  python:
+    description: Interpreter version every input must run on.
+    required: false
+    default: "3.13"
+  script:
+    description: Only check launches whose script path under bin/ starts with this (e.g. tiingo). Empty checks every input.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        C: ${{ inputs.container }}
+        APP: ${{ inputs.app }}
+        PY: ${{ inputs.python }}
+        SCRIPT: ${{ inputs.script }}
+      run: |
+        lines=$(docker exec -u splunk "$C" grep -h "ExecProcessor.*exec process: " /opt/splunk/var/log/splunk/splunkd.log \
+          | grep -F "/etc/apps/$APP/bin/$SCRIPT" || true)
+        printf '%s\n' "$lines" | tail -n 20
+        [ -n "$lines" ] || { echo "::error::no ExecProcessor launches for $APP/bin/$SCRIPT"; exit 1; }
+        want="exec process: [^ ]*/python${PY//./\\.}( |$)"
+        bad=$(printf '%s\n' "$lines" | grep -v -E "$want" || true)
+        if [ -n "$bad" ]; then
+          printf '%s\n' "$bad" | head -n 10
+          echo "::error::$(printf '%s\n' "$bad" | wc -l) input launch(es) of $APP did not run on python$PY"; exit 1
+        fi
+        echo "$(printf '%s\n' "$lines" | wc -l) launch(es) of $APP, all on python$PY"

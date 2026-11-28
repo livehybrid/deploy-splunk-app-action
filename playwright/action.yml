@@ -1,0 +1,74 @@
+name: Playwright browser tests
+description: >-
+  Set up Node, install the e2e project and Chromium, optionally drop in the shared UCC test
+  helpers (ucc-helpers.js, the one copy for every UCC add-on), run the tests and upload
+  screenshots and traces whatever the result. Splunk URLs and credentials come from the
+  calling step's env (SPLUNK_WEB_URL, SPLUNK_MGMT_URL, SPLUNK_USER, SPLUNK_PASSWORD).
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  working-directory:
+    description: Directory holding package.json, package-lock.json and the Playwright config.
+    required: false
+    default: e2e
+  node-version:
+    description: Node.js version.
+    required: false
+    default: "20"
+  command:
+    description: Test command, run in working-directory.
+    required: false
+    default: npx playwright test
+  ucc-helpers:
+    description: >-
+      Path, relative to working-directory, to install the shared ucc-helpers.js at (e.g.
+      ucc/ucc-helpers.js). Empty installs nothing. Repos do not commit their own copy.
+    required: false
+    default: ""
+  artifact-name:
+    description: Name of the uploaded screenshots-and-traces artifact (unique per matrix leg).
+    required: true
+  results-path:
+    description: Directory to upload, relative to the workspace (the config's outputDir).
+    required: false
+    default: e2e/e2e-results/
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install Playwright
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium
+
+    - name: Install the shared UCC helpers
+      if: inputs.ucc-helpers != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        DEST: ${{ inputs.ucc-helpers }}
+      run: |
+        mkdir -p "$(dirname "$DEST")"
+        cp "$GITHUB_ACTION_PATH/ucc-helpers.js" "$DEST"
+        echo "ucc-helpers.js $(sha256sum "$DEST" | cut -c1-12) -> $DEST"
+
+    - name: Browser tests (Playwright)
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CMD: ${{ inputs.command }}
+      run: eval "$CMD"
+
+    - name: Upload Playwright screenshots and traces
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.results-path }}
+        if-no-files-found: ignore

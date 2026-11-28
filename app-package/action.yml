@@ -1,0 +1,128 @@
+name: Package a Splunk app
+description: >-
+  After the app's own build step: stamp the version and build into app.conf and app.manifest,
+  normalise permissions, write the tarball, then verify the tarball itself against a version
+  recomputed from the ref and git, independently of the stamping step.
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  app-dir:
+    description: Directory of the built app, e.g. stage/TA-foo.
+    required: true
+  app-id:
+    description: Top-level directory name inside the tarball (default the basename of app-dir).
+    required: false
+    default: ""
+  version-with-hash:
+    description: steps.<app-version>.outputs.VERSION_WITH_HASH
+    required: true
+  build:
+    description: steps.<app-version>.outputs.BUILD (ignored with build-scheme keep).
+    required: false
+    default: ""
+  build-scheme:
+    description: >-
+      derived: stamp and require [install] build = MAJ*10000+MIN*100+PATCH. keep: leave the build
+      the app's own build wrote (ucc-gen writes a Unix timestamp) and require a positive integer.
+    required: false
+    default: derived
+  branch-version:
+    description: The same branch-version given to app-version (the verify step recomputes the version itself).
+    required: false
+    default: "1.0.0"
+  stamp:
+    description: "false leaves app.conf/app.manifest as the build wrote them (e.g. ucc-gen already stamped)."
+    required: false
+    default: "true"
+  normalise-permissions:
+    description: Directories 755, files 644 (AppInspect rejects 775/664).
+    required: false
+    default: "true"
+  dist:
+    description: Output directory.
+    required: false
+    default: dist
+  require-manifest:
+    description: "false allows an app without app.manifest (checked only if present)."
+    required: false
+    default: "true"
+  require-python:
+    description: >-
+      If set (e.g. 3.13), every input stanza and python REST handler must carry
+      python.required = <this> and python.version = python3.
+    required: false
+    default: ""
+  check-certifi:
+    description: Fail if a bundled certifi still trusts the compromised eMudhra root (passes when none is bundled).
+    required: false
+    default: "true"
+  ref:
+    description: Git ref (default the run's ref). Exposed for the self-test.
+    required: false
+    default: ${{ github.ref }}
+
+outputs:
+  tarball:
+    description: Path of the package.
+    value: ${{ steps.tar.outputs.tarball }}
+
+runs:
+  using: composite
+  steps:
+    - name: Update app version
+      if: inputs.stamp == 'true'
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+        VERSION: ${{ inputs.version-with-hash }}
+        BUILD: ${{ inputs.build }}
+        SCHEME: ${{ inputs.build-scheme }}
+      run: |
+        case "$SCHEME" in
+          derived) [ -n "$BUILD" ] || { echo "::error::build-scheme derived needs the build input"; exit 1; }
+                   python3 "$GITHUB_ACTION_PATH/../scripts/stamp_app_version.py" "$APP_DIR" "$VERSION" "$BUILD" ;;
+          keep)    python3 "$GITHUB_ACTION_PATH/../scripts/stamp_app_version.py" "$APP_DIR" "$VERSION" keep ;;
+          *)       echo "::error::build-scheme must be derived or keep"; exit 1 ;;
+        esac
+
+    - name: Bundled certifi does not trust the compromised eMudhra root
+      if: inputs.check-certifi == 'true'
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/check_bundled_certifi.py" "$APP_DIR"
+
+    - name: Generate package tarball
+      id: tar
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+        APP_ID: ${{ inputs.app-id }}
+        VERSION: ${{ inputs.version-with-hash }}
+        DIST: ${{ inputs.dist }}
+        NORMALISE: ${{ inputs.normalise-permissions }}
+      run: |
+        APP_ID="${APP_ID:-$(basename "$APP_DIR")}"
+        if [ "$NORMALISE" = true ]; then
+          find "$APP_DIR" -type d -exec chmod 755 {} +
+          find "$APP_DIR" -type f -exec chmod 644 {} +
+        fi
+        mkdir -p "$DIST"
+        out="$DIST/$APP_ID-$VERSION.tar.gz"
+        base=$(basename "$APP_DIR")
+        tar -czf "$out" --transform "s|^$base/|$APP_ID/|;s|^$base\$|$APP_ID|" -C "$(dirname "$APP_DIR")" "$base"
+        ls -la "$DIST"
+        echo "tarball=$out" >> "$GITHUB_OUTPUT"
+
+    - name: Verify package metadata
+      shell: bash
+      env:
+        TARBALL: ${{ steps.tar.outputs.tarball }}
+        APP_ID: ${{ inputs.app-id }}
+        APP_DIR: ${{ inputs.app-dir }}
+        REF: ${{ inputs.ref }}
+        BRANCH_VERSION: ${{ inputs.branch-version }}
+        REQUIRE_MANIFEST: ${{ inputs.require-manifest }}
+        REQUIRE_PYTHON: ${{ inputs.require-python }}
+        BUILD_SCHEME: ${{ inputs.build-scheme }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/verify_package.py" "$TARBALL" "${APP_ID:-$(basename "$APP_DIR")}"

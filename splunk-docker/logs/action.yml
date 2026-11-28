@@ -1,0 +1,45 @@
+name: Splunk logs on failure
+description: >-
+  Dump compose service logs and Splunk log files. Never fails. Call it with if failure().
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  working-directory:
+    description: Directory holding the compose file.
+    required: false
+    default: docker
+  services:
+    description: Space-separated compose services whose logs to print (mocks, proxies after splunk).
+    required: false
+    default: splunk
+  container:
+    description: Splunk container name, to read files inside it. Empty skips the files.
+    required: false
+    default: ""
+  files:
+    description: Space-separated paths or globs inside the container.
+    required: false
+    default: /opt/splunk/var/log/splunk/splunkd.log
+  tail:
+    description: Lines per service and per file.
+    required: false
+    default: "300"
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SERVICES: ${{ inputs.services }}
+        C: ${{ inputs.container }}
+        FILES: ${{ inputs.files }}
+        N: ${{ inputs.tail }}
+      run: |
+        export SPLUNK_IMAGE_TAG="${SPLUNK_IMAGE_TAG:-logs}" SPLUNK_IMAGE="${SPLUNK_IMAGE:-splunk/splunk:logs}"
+        for s in $SERVICES; do echo "::group::compose logs $s"; docker compose logs --tail "$N" "$s" || true; echo "::endgroup::"; done
+        if [ -n "$C" ]; then
+          echo "::group::files in $C"
+          docker exec -u splunk "$C" sh -c 'for f in '"$FILES"'; do [ -f "$f" ] || continue; echo "==> $f"; tail -n '"$N"' "$f"; done' || true
+          echo "::endgroup::"
+        fi

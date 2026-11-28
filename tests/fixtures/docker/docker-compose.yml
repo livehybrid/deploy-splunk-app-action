@@ -1,0 +1,21 @@
+# Self-test harness for splunk-docker/*: the fixture app bind-mounted into a real Splunk.
+services:
+  splunk:
+    image: splunk/splunk:${SPLUNK_IMAGE_TAG:?set by splunk-docker/start}
+    container_name: selftest_splunk
+    hostname: splunk
+    environment:
+      SPLUNK_START_ARGS: --accept-license
+      SPLUNK_GENERAL_TERMS: --accept-sgt-current-at-splunk-com
+      SPLUNK_PASSWORD: Changeme1!
+    ports:
+      - "8000:8000"
+      - "8089:8089"
+    volumes:
+      - ../../../stage/TA-selftest:/opt/splunk/etc/apps/TA-selftest
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:8089/services/server/info", "-u", "admin:Changeme1!"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 30s

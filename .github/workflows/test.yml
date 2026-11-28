@@ -22,15 +22,16 @@ concurrency:
 
 jobs:
   splunkbase-publish:
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: ubuntu-latest (26.04) has no Python 3.9.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         # publish.py is stdlib-only and must run on whatever python3 a runner has.
         python-version: ["3.9", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install pytest
@@ -41,8 +42,8 @@ jobs:
     # and pass on certifi 2026.10.19, using the real published wheels.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Guard rejects old bundles and accepts 2026.10.19

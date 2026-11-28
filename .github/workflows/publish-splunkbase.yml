@@ -26,10 +26,11 @@ on:
         required: true
       splunk_versions:
         description: >-
-          Comma-separated Splunk versions this release supports, e.g. "10.6,10.4,10.2,10.0,9.4".
-          No default on purpose: claim only what the app is tested against.
+          Comma-separated Splunk versions this release supports, e.g. "10.6,10.5,10.4". Empty
+          (the default) takes the estate list from splunk-versions.json at tooling_ref, the same
+          file that drives the CI matrix, so the claim always matches what was tested.
         type: string
-        required: true
+        default: ""
       cim_versions:
         description: Comma-separated CIM versions, e.g. "6.x". Leave empty if the app is not CIM-mapped.
         type: string
@@ -63,9 +64,9 @@ on:
         type: number
         default: 1800
       tooling_ref:
-        description: Ref of livehybrid/deploy-splunk-app-action to take publish.py from.
+        description: Ref of livehybrid/deploy-splunk-app-action to take publish.py and splunk-versions.json from.
         type: string
-        default: main
+        default: v1
     secrets:
       splunkbase_username:
         required: true
@@ -90,12 +91,16 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Fetch publisher
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: livehybrid/deploy-splunk-app-action
           ref: ${{ inputs.tooling_ref }}
           path: .splunkbase-tooling
-          sparse-checkout: splunkbase-publish
+          sparse-checkout: |
+            /splunkbase-publish/
+            /scripts/
+            /splunk-versions.json
+          sparse-checkout-cone-mode: false
 
       - name: Download this run's package
         if: inputs.release_tag == ''
@@ -125,6 +130,10 @@ jobs:
           NOTES: ${{ inputs.release_notes }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
+          if [ -z "$SPLUNK_VERSIONS" ]; then
+            SPLUNK_VERSIONS=$(python3 .splunkbase-tooling/scripts/splunk_versions.py .splunkbase-tooling/splunk-versions.json --splunkbase)
+          fi
+          echo "Splunkbase compatibility: $SPLUNK_VERSIONS"
           args=(--app-id "$APP_ID" --package dist --splunk-versions "$SPLUNK_VERSIONS"
                 --cim-versions "$CIM_VERSIONS" --timeout "$TIMEOUT"
                 --release-notes "${NOTES:-Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG}")

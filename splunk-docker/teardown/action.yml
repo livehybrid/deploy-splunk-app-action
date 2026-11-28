@@ -1,0 +1,32 @@
+name: Tear down
+description: "docker compose down -v. Never fails. Call it with if: always()."
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  working-directory:
+    description: Directory holding the compose file.
+    required: false
+    default: docker
+  compose-args:
+    description: The same extra arguments given to start.
+    required: false
+    default: ""
+  quiet:
+    description: "true hides compose output."
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        COMPOSE_ARGS: ${{ inputs.compose-args }}
+        QUIET: ${{ inputs.quiet }}
+      run: |
+        # down does not need the image, but compose still interpolates the file.
+        export SPLUNK_IMAGE_TAG="${SPLUNK_IMAGE_TAG:-teardown}" SPLUNK_IMAGE="${SPLUNK_IMAGE:-splunk/splunk:teardown}"
+        # shellcheck disable=SC2086
+        if [ "$QUIET" = true ]; then out=$(docker compose $COMPOSE_ARGS down -v 2>&1) || echo "::warning::compose down failed: $out"
+        else docker compose $COMPOSE_ARGS down -v || echo "::warning::compose down failed"; fi

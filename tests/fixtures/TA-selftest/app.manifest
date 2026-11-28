@@ -1,0 +1,24 @@
+{
+    "schemaVersion": "2.0.0",
+    "info": {
+        "title": "Shared CI self-test",
+        "id": {
+            "group": null,
+            "name": "TA-selftest",
+            "version": "0.0.1"
+        },
+        "author": [{"name": "livehybrid", "email": null, "company": null}],
+        "releaseDate": null,
+        "description": "Fixture app",
+        "classification": {"intendedAudience": null, "categories": [], "developmentStatus": null},
+        "commonInformationModels": null,
+        "license": {"name": null, "text": null, "uri": null},
+        "privacyPolicy": {"name": null, "text": null, "uri": null},
+        "releaseNotes": {"name": null, "text": null, "uri": null}
+    },
+    "dependencies": {"some_dependency": {"version": "9.9.9"}},
+    "tasks": null,
+    "inputGroups": null,
+    "incompatibleApps": null,
+    "platformRequirements": null
+}
