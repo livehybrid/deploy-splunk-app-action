@@ -65,7 +65,7 @@ jobs:
       - name: clean package passes cloud
         id: cloud
         continue-on-error: true
-        uses: splunk/appinspect-cli-action@v2.17.1
+        uses: splunk/appinspect-cli-action@v2.18.1
         with:
           app_path: clean
           included_tags: cloud
@@ -75,7 +75,7 @@ jobs:
       - name: tampered, nothing waived, fails
         id: unwaived
         continue-on-error: true
-        uses: splunk/appinspect-cli-action@v2.17.1
+        uses: splunk/appinspect-cli-action@v2.18.1
         with:
           app_path: pkg
           included_tags: cloud
@@ -86,7 +86,7 @@ jobs:
       - name: tampered, waived with a ticket id, passes
         id: waived
         continue-on-error: true
-        uses: splunk/appinspect-cli-action@v2.17.1
+        uses: splunk/appinspect-cli-action@v2.18.1
         with:
           app_path: pkg
           included_tags: cloud
@@ -97,7 +97,7 @@ jobs:
       - name: tampered, waiver lacks a ticket id, fails
         id: noticket
         continue-on-error: true
-        uses: splunk/appinspect-cli-action@v2.17.1
+        uses: splunk/appinspect-cli-action@v2.18.1
         with:
           app_path: pkg
           included_tags: cloud
@@ -108,7 +108,7 @@ jobs:
       - name: tampered, numeric comment, fails without crashing
         id: intcomment
         continue-on-error: true
-        uses: splunk/appinspect-cli-action@v2.17.1
+        uses: splunk/appinspect-cli-action@v2.18.1
         with:
           app_path: pkg
           included_tags: cloud

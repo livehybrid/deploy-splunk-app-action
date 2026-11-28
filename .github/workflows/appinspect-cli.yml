@@ -41,13 +41,13 @@ jobs:
             name: dist
             path: dist/
         - name: scan
-          # Upstream again since v2.17.1 (Python 3.13, AppInspect 4.3.1). The fork
+          # Upstream since v2.17.1; v2.18.1 runs AppInspect 4.4.0. The fork
           # (livehybrid/appinspect-cli-action@v2.17.0-py313) existed only because
           # compare_checks.py's inline (?i) ticket-id regex raised re.error on
           # Python 3.11+, which made .appinspect.expect.yaml waivers inert. Fixed
           # upstream in splunk/appinspect-cli-action#175. The waiver path is proven
           # against this exact tag by appinspect-cli-selftest.yml; keep the two in step.
-          uses: splunk/appinspect-cli-action@v2.17.1
+          uses: splunk/appinspect-cli-action@v2.18.1
           with:
             app_path: dist/
             included_tags: ${{ matrix.tags }}
