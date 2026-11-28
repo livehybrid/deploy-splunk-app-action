@@ -1,0 +1,296 @@
+# Self-test for the composite actions: splunk-versions, app-version, app-package,
+# splunk-docker/* and playwright. Every action runs from this checkout (./<action>),
+# so a pull request tests its own change, and each guard has a negative case that
+# must fail (continue-on-error plus an outcome check), with a positive control
+# proving the negative step really ran.
+name: actions selftest
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Weekly, so a new Splunk image or runner change is seen before a caller trips on it.
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install pytest
+      - run: pytest -q tests
+
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.v.outputs.matrix }}
+      images: ${{ steps.v.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        uses: ./splunk-versions
+      - name: Outputs match splunk-versions.json
+        env:
+          MATRIX: ${{ steps.v.outputs.matrix }}
+          FLOOR: ${{ steps.v.outputs.floor }}
+          NEWEST: ${{ steps.v.outputs.newest }}
+          SB: ${{ steps.v.outputs.splunkbase }}
+          IMAGES: ${{ steps.v.outputs.images }}
+        run: |
+          echo "matrix=$MATRIX floor=$FLOOR newest=$NEWEST splunkbase=$SB images=$IMAGES"
+          python3 - <<'PY'
+          import json, os, re
+          cfg = json.load(open("splunk-versions.json"))
+          e = os.environ
+          assert json.loads(e["MATRIX"]) == cfg["test"], e["MATRIX"]
+          assert e["FLOOR"] == cfg["floor"] and e["NEWEST"] == cfg["test"][-1]
+          assert e["SB"] == ",".join(cfg["splunkbase"])
+          images = json.loads(e["IMAGES"])
+          assert sorted(images) == sorted(cfg["test"])
+          for v, img in images.items():
+              assert re.fullmatch(re.escape(v) + r"(\.\d+)*", img), (v, img)
+              assert not img.endswith(".0") or img == v, f"{v} resolved to a pinned .0 ({img})"
+          PY
+
+  publish-versions:
+    # publish-splunkbase.yml reads its default compatibility list through a sparse
+    # checkout of this repo. Same checkout, same command, at this commit.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: .splunkbase-tooling
+          sparse-checkout: |
+            /splunkbase-publish/
+            /scripts/
+            /splunk-versions.json
+          sparse-checkout-cone-mode: false
+      - run: |
+          got=$(python3 .splunkbase-tooling/scripts/splunk_versions.py .splunkbase-tooling/splunk-versions.json --splunkbase)
+          want=$(python3 -c 'import json; print(",".join(json.load(open(".splunkbase-tooling/splunk-versions.json"))["splunkbase"]))')
+          echo "got=$got want=$want"; [ -n "$got" ] && [ "$got" = "$want" ]
+          ls .splunkbase-tooling/splunkbase-publish/publish.py
+          # the publish workflow must still use exactly this command
+          grep -F 'splunk_versions.py .splunkbase-tooling/splunk-versions.json --splunkbase' .github/workflows/publish-splunkbase.yml
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Branch version
+        id: branch
+        uses: ./app-version
+      - name: Tag version
+        id: tag
+        uses: ./app-version
+        with:
+          ref: refs/tags/v2.13.7
+      - name: Version outputs
+        env:
+          B_V: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          B_B: ${{ steps.branch.outputs.BUILD }}
+          T_V: ${{ steps.tag.outputs.VERSION_WITH_HASH }}
+          T_B: ${{ steps.tag.outputs.BUILD }}
+          T_T: ${{ steps.tag.outputs.TAG_VERSION }}
+        run: |
+          sha=$(git log -1 --format=%h)
+          [ "$B_V" = "1.0.0+$sha" ] && [ "$B_B" = 10000 ] || { echo "::error::branch: $B_V $B_B"; exit 1; }
+          [ "$T_V" = "2.13.7+$sha" ] && [ "$T_B" = 21307 ] && [ "$T_T" = 2.13.7 ] || { echo "::error::tag: $T_V $T_B $T_T"; exit 1; }
+      - name: Out-of-scheme version is refused
+        id: badver
+        continue-on-error: true
+        uses: ./app-version
+        with:
+          ref: refs/tags/v1.100.0
+
+      - name: Build the fixture app
+        run: mkdir -p stage && cp -r tests/fixtures/TA-selftest stage/ && chmod -R g+w stage
+      - name: Package (tag version)
+        id: pkg
+        uses: ./app-package
+        with:
+          app-dir: stage/TA-selftest
+          version-with-hash: ${{ steps.tag.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.tag.outputs.BUILD }}
+          ref: refs/tags/v2.13.7
+          require-python: "3.13"
+      - name: The tarball holds what was stamped
+        # Read straight from the tarball, not through the action's scripts.
+        env:
+          TARBALL: ${{ steps.pkg.outputs.tarball }}
+        run: |
+          sha=$(git log -1 --format=%h)
+          [ "$TARBALL" = "dist/TA-selftest-2.13.7+$sha.tar.gz" ] || { echo "::error::tarball $TARBALL"; exit 1; }
+          tar -xzOf "$TARBALL" TA-selftest/default/app.conf | tee app.conf
+          [ "$(grep -c "^version = 2.13.7+$sha$" app.conf)" = 2 ] && grep -qx "build = 21307" app.conf
+          tar -xzOf "$TARBALL" TA-selftest/app.manifest | grep -q "\"version\": \"2.13.7+$sha\""
+          tar -tvzf "$TARBALL" | awk '{print $1}' | sort -u | tee modes
+          ! grep -v -E '^(drwxr-xr-x|-rw-r--r--)$' modes
+
+      - name: Unstamped package must fail verification
+        id: unstamped
+        continue-on-error: true
+        uses: ./app-package
+        with:
+          app-dir: tests/fixtures/TA-selftest
+          version-with-hash: ${{ steps.tag.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.tag.outputs.BUILD }}
+          ref: refs/tags/v2.13.7
+          stamp: "false"
+          normalise-permissions: "false"
+          dist: dist-unstamped
+      - name: Wrong version must fail verification
+        id: wrongver
+        continue-on-error: true
+        uses: ./app-package
+        with:
+          app-dir: stage/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.branch.outputs.BUILD }}
+          ref: refs/tags/v2.13.7
+          dist: dist-wrong
+      - name: Negative cases failed for the right reason
+        env:
+          BADVER: ${{ steps.badver.outcome }}
+          UNSTAMPED: ${{ steps.unstamped.outcome }}
+          WRONGVER: ${{ steps.wrongver.outcome }}
+        run: |
+          echo "badver=$BADVER unstamped=$UNSTAMPED wrongver=$WRONGVER"
+          # Positive control: each negative case got as far as writing its tarball.
+          ls dist-unstamped/*.tar.gz dist-wrong/*.tar.gz
+          [ "$BADVER" = failure ] && [ "$UNSTAMPED" = failure ] && [ "$WRONGVER" = failure ]
+
+  splunk:
+    needs: versions
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        splunk: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./splunk-docker/free-disk
+      - name: Stage the fixture app
+        run: mkdir -p stage && cp -r tests/fixtures/TA-selftest stage/
+
+      - name: Start Splunk (wait for health)
+        id: start
+        uses: ./splunk-docker/start
+        with:
+          version: ${{ matrix.splunk }}
+          working-directory: tests/fixtures/docker
+          app-dir: stage/TA-selftest
+          app-dir-mode: "755"
+      - name: Healthy the moment start returns, on the resolved image
+        env:
+          WANT: ${{ fromJSON(needs.versions.outputs.images)[matrix.splunk] }}
+          GOT: ${{ steps.start.outputs.image }}
+        run: |
+          # No retry here on purpose: start must not return before splunkd answers.
+          curl -fsk -u admin:Changeme1! https://127.0.0.1:8089/services/server/info?output_mode=json \
+            | python3 -c "import json,sys; print('splunkd', json.load(sys.stdin)['entry'][0]['content']['version'])"
+          [ "$GOT" = "$WANT" ] || { echo "::error::started $GOT, versions said $WANT"; exit 1; }
+          docker inspect --format '{{.Config.Image}}' selftest_splunk | grep -qx "splunk/splunk:$WANT"
+          [ "$(stat -c %a stage/TA-selftest/bin)" = 755 ]
+      - name: Wait for the scripted input to launch
+        run: |
+          for i in $(seq 1 30); do
+            docker exec -u splunk selftest_splunk grep -q "exec process: .*TA-selftest/bin/selftest_hello.py" \
+              /opt/splunk/var/log/splunk/splunkd.log && exit 0
+            sleep 5
+          done
+          echo "::error::the fixture input never launched"; exit 1
+
+      - name: Inputs ran on the expected Python
+        uses: ./splunk-docker/expected-python
+        with:
+          container: selftest_splunk
+          app: TA-selftest
+      - name: Wrong interpreter must fail
+        id: py39
+        continue-on-error: true
+        uses: ./splunk-docker/expected-python
+        with:
+          container: selftest_splunk
+          app: TA-selftest
+          python: "3.9"
+      - name: No launches must fail
+        id: nolaunch
+        continue-on-error: true
+        uses: ./splunk-docker/expected-python
+        with:
+          container: selftest_splunk
+          app: TA-not-installed
+      - name: Script filter that matches nothing must fail
+        id: noscript
+        continue-on-error: true
+        uses: ./splunk-docker/expected-python
+        with:
+          container: selftest_splunk
+          app: TA-selftest
+          script: does_not_exist
+      - name: Negative expected-python cases failed
+        env:
+          PY39: ${{ steps.py39.outcome }}
+          NOLAUNCH: ${{ steps.nolaunch.outcome }}
+          NOSCRIPT: ${{ steps.noscript.outcome }}
+        run: |
+          echo "py39=$PY39 nolaunch=$NOLAUNCH noscript=$NOSCRIPT"
+          [ "$PY39" = failure ] && [ "$NOLAUNCH" = failure ] && [ "$NOSCRIPT" = failure ]
+
+      - name: Browser tests with the shared UCC helpers
+        uses: ./playwright
+        env:
+          SPLUNK_WEB_URL: http://localhost:8000
+          SPLUNK_MGMT_URL: https://localhost:8089
+          SPLUNK_USER: admin
+          SPLUNK_PASSWORD: Changeme1!
+          SELFTEST_MARKER: from-the-calling-step
+        with:
+          working-directory: tests/fixtures/e2e
+          ucc-helpers: ucc/ucc-helpers.js
+          artifact-name: selftest-e2e-${{ matrix.splunk }}
+          results-path: tests/fixtures/e2e/e2e-results/
+      - name: Installed helper is the shipped one
+        run: cmp playwright/ucc-helpers.js tests/fixtures/e2e/ucc/ucc-helpers.js
+
+      - name: Logs action never fails and prints the container's files
+        uses: ./splunk-docker/logs
+        with:
+          working-directory: tests/fixtures/docker
+          services: splunk no-such-service
+          container: selftest_splunk
+          files: /opt/splunk/var/log/splunk/splunkd.log /opt/splunk/var/log/splunk/nothing*.log
+          tail: "5"
+
+      - name: Splunk logs on failure
+        if: failure()
+        uses: ./splunk-docker/logs
+        with:
+          working-directory: tests/fixtures/docker
+          container: selftest_splunk
+
+      - name: Tear down
+        if: always()
+        uses: ./splunk-docker/teardown
+        with:
+          working-directory: tests/fixtures/docker
+      - name: Nothing left running
+        if: always()
+        run: '[ -z "$(docker ps -q --filter name=selftest_splunk)" ]'

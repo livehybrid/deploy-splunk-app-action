@@ -3,11 +3,16 @@
 Reusable GitHub Actions building blocks for packaging, vetting and publishing
 Splunk apps and add-ons. One place to change a gate, every add-on gets it.
 
-This repo gives you two things:
+This repo gives you:
 
 1. **A composite action** (`action.yml`) that builds and packages a UCC add-on.
 2. **Reusable workflows** (`.github/workflows/`) for AppInspect and publishing
    (GitHub release and Splunkbase).
+3. **The supported Splunk versions** (`splunk-versions.json`), the one place the
+   CI matrix and the Splunkbase compatibility list come from.
+4. **Building-block actions** for repos that write their own build: versioning
+   and packaging, the Splunk-in-Docker test harness and Playwright browser tests
+   (see [Building blocks](#building-blocks)).
 
 Most repos use the reusable workflows, and either the composite action or their
 own build step. A complete worked example lives in
@@ -120,11 +125,12 @@ never uploads by accident. `dry_run` and `force` run regardless.
 
 | | |
 |---|---|
-| Inputs | `app_id` (required), `splunk_versions` (required, e.g. `10.6,10.4,10.2,10.0,9.4`), `cim_versions`, `visible` (default `true`), `release_notes` (default links the GitHub release), `release_tag`, `dry_run`, `force`, `package_id` (finish an upload that timed out), `timeout_seconds` (default 1800), `tooling_ref` |
+| Inputs | `app_id` (required), `splunk_versions` (default: the `splunkbase` list in `splunk-versions.json` at `tooling_ref`), `cim_versions`, `visible` (default `true`), `release_notes` (default links the GitHub release), `release_tag`, `dry_run`, `force`, `package_id` (finish an upload that timed out), `timeout_seconds` (default 1800), `tooling_ref` (default `v1`) |
 | Secrets | `splunkbase_username`, `splunkbase_password` (the same splunk.com account as the AppInspect API) |
 
-`splunk_versions` has no default on purpose: claim only the versions the app
-is tested against. The first release of a brand-new app has to be created in
+Leave `splunk_versions` unset: the default comes from the same file that drives
+the CI matrix, so the listing claims exactly the range that was tested. Pass it
+only for an app whose range differs from the estate's. The first release of a brand-new app has to be created in
 the Splunkbase UI, because the API can only add releases to a listing.
 
 The publisher is `splunkbase-publish/publish.py`, standard library only, so it
@@ -143,6 +149,78 @@ credentials pulled from 1Password at runtime. It runs only when the caller sets
 the repository variable `SCDE_DEPLOY_ENABLED=true` or passes `force: true`.
 Inputs: `force`, `artifact`, `vault`, `stack_item`. Secret:
 `op_service_account_token`.
+
+## Building blocks
+
+All referenced at the same tag as everything else, e.g.
+`livehybrid/deploy-splunk-app-action/splunk-docker/start@v1`. Each is proven by
+`.github/workflows/actions-selftest.yml` against real Splunk on every tested
+version, with a negative case per guard.
+
+### Splunk versions: `splunk-versions`
+
+Reads `splunk-versions.json`: floor 10.4, CI tests `10.4` and `10.6`, Splunkbase
+lists `10.6,10.5,10.4` (policy of 28 Nov 2026). Changing the floor is one edit to
+that file and a release. A version resolves to the floating Docker Hub tag of the
+same name or, when Splunk publishes none (there is no `10.6` tag), to the newest
+image of that minor line (10.6 -> 10.6.2.5), never a pinned .0. If Docker Hub
+cannot be reached, `fallback_images` in the file is used, with a warning.
+
+| Output | Example |
+|---|---|
+| `matrix` | `["10.4","10.6"]`, for `fromJSON()` |
+| `floor`, `newest` | `10.4`, `10.6` |
+| `splunkbase` | `10.6,10.5,10.4` |
+| `images` | `{"10.4":"10.4","10.6":"10.6.2.5"}` |
+
+```yaml
+jobs:
+  splunk-versions:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.v.outputs.matrix }}
+    steps:
+      - id: v
+        uses: livehybrid/deploy-splunk-app-action/splunk-versions@v1
+  integration-test:
+    needs: [package, splunk-versions]
+    strategy:
+      matrix:
+        splunk: ${{ fromJSON(needs.splunk-versions.outputs.matrix) }}
+```
+
+### Versioning and packaging: `app-version`, `app-package`
+
+`app-version` (before your build) outputs `TAG_VERSION`, `VERSION_WITH_HASH`
+(`<tag>+<sha7>`, or `<branch-version>+<sha7>` off a tag; `branch-version:
+describe` uses `git describe`) and `BUILD` (MAJ*10000+MIN*100+PATCH). Your own
+build step stays in your repo. `app-package` (after it) stamps `[launcher]` and
+`[id]` version, `[install] build` and `app.manifest`, normalises permissions,
+writes `dist/<app>-<version>.tar.gz` and verifies the tarball against a version
+it recomputes from the ref and git itself. Inputs: `app-dir` (required),
+`app-id`, `stamp`, `normalise-permissions`, `require-manifest`,
+`require-python` (e.g. `3.13`: every input and Python REST handler must carry
+`python.required`/`python.version`), `dist`.
+
+### Splunk in Docker: `splunk-docker/*`
+
+| Action | Does |
+|---|---|
+| `free-disk` | Deletes .NET, Android SDK, GHC and CodeQL (13 -> 31 GB free); Splunk refuses searches under 5 GB |
+| `start` | Resolves `version` to an image, optionally `chmod -R` the staged `app-dir`, then `docker compose up --wait`, so Splunk and every mock or proxy with a healthcheck is healthy. Compose variables pass through the step's `env`; also `compose-args`, `working-directory`, `wait-timeout`, `quiet` |
+| `expected-python` | Fails unless splunkd launched the app's inputs and every launch used `python` (default 3.13), read from splunkd's own ExecProcessor log; `script` narrows it to one input |
+| `logs` | With `if: failure()`: compose logs for `services`, and `files` inside `container` |
+| `teardown` | With `if: always()`: `docker compose down -v` |
+
+Your repo keeps its own compose file (mocks, proxies, ports) under `docker/`.
+
+### Browser tests: `playwright`
+
+Node, `npm ci`, Chromium, `npx playwright test`, then uploads `results-path` as
+`artifact-name` whatever the result. `ucc-helpers: ucc/ucc-helpers.js` installs
+the shared UCC page helpers (`playwright/ucc-helpers.js`) there first; repos do
+not commit their own copy, so every add-on runs the same, latest one. Splunk
+URLs and credentials come from the step's `env`.
 
 ## End to end
 
@@ -171,7 +249,7 @@ jobs:
 
   appinspect:
     needs: package
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-cli.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-cli.yml@v1
     with:
       tags: "cloud,future,private_victoria"
     secrets:
@@ -181,7 +259,7 @@ jobs:
     needs: appinspect
     # Opt in: set the repo variable APPINSPECT_API=true and add the secrets.
     if: vars.APPINSPECT_API == 'true'
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-api.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-api.yml@v1
     secrets:
       splunkbase_username: ${{ secrets.SPLUNKBASE_USERNAME }}
       splunkbase_password: ${{ secrets.SPLUNKBASE_PASSWORD }}
@@ -190,7 +268,7 @@ jobs:
     needs: appinspect
     permissions:
       contents: write
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish.yml@v1
 
   publish-splunkbase:
     # Tag runs only, after the GitHub release. Off until the repo variable
@@ -198,10 +276,9 @@ jobs:
     needs: publish
     permissions:
       contents: read
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@v1
     with:
       app_id: ${{ vars.SPLUNKBASE_APP_ID }}
-      splunk_versions: "10.6,10.4,10.2,10.0,9.4"
     secrets:
       splunkbase_username: ${{ secrets.SPLUNKBASE_USERNAME }}
       splunkbase_password: ${{ secrets.SPLUNKBASE_PASSWORD }}
@@ -221,10 +298,9 @@ jobs:
   publish:
     permissions:
       contents: read
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@v1
     with:
       app_id: ${{ vars.SPLUNKBASE_APP_ID }}
-      splunk_versions: "10.6,10.4,10.2,10.0,9.4"
       release_tag: ${{ inputs.tag }}
       dry_run: ${{ inputs.dry_run }}
       force: true
@@ -245,5 +321,8 @@ Same tags as CI, so a local pass means a CI pass.
 
 ## Versioning
 
-`@v1` tracks the v1 line, or pin a patch (`@v1.0.5`). The reusable workflows are
-referenced `@main`.
+Callers pin `@v1`, the moving major tag; every release is also tagged
+`v1.MINOR.PATCH` (pin one for a frozen build). A change that could break a
+caller is a new major. Reusable workflows, composite actions and building blocks
+all take the same tag, and `publish-splunkbase.yml` fetches its tooling at
+`tooling_ref` (default `v1`).

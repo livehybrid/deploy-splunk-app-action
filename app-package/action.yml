@@ -1,0 +1,101 @@
+name: Package a Splunk app
+description: >-
+  After the app's own build step: stamp the version and build into app.conf and app.manifest,
+  normalise permissions, write the tarball, then verify the tarball itself against a version
+  recomputed from the ref and git, independently of the stamping step.
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  app-dir:
+    description: Directory of the built app, e.g. stage/TA-foo.
+    required: true
+  app-id:
+    description: Top-level directory name inside the tarball (default the basename of app-dir).
+    required: false
+    default: ""
+  version-with-hash:
+    description: steps.<app-version>.outputs.VERSION_WITH_HASH
+    required: true
+  build:
+    description: steps.<app-version>.outputs.BUILD
+    required: true
+  branch-version:
+    description: The same branch-version given to app-version (the verify step recomputes the version itself).
+    required: false
+    default: "1.0.0"
+  stamp:
+    description: "false leaves app.conf/app.manifest as the build wrote them (e.g. ucc-gen already stamped)."
+    required: false
+    default: "true"
+  normalise-permissions:
+    description: Directories 755, files 644 (AppInspect rejects 775/664).
+    required: false
+    default: "true"
+  dist:
+    description: Output directory.
+    required: false
+    default: dist
+  require-manifest:
+    description: "false allows an app without app.manifest (checked only if present)."
+    required: false
+    default: "true"
+  require-python:
+    description: >-
+      If set (e.g. 3.13), every input stanza and python REST handler must carry
+      python.required = <this> and python.version = python3.
+    required: false
+    default: ""
+  ref:
+    description: Git ref (default the run's ref). Exposed for the self-test.
+    required: false
+    default: ${{ github.ref }}
+
+outputs:
+  tarball:
+    description: Path of the package.
+    value: ${{ steps.tar.outputs.tarball }}
+
+runs:
+  using: composite
+  steps:
+    - name: Update app version
+      if: inputs.stamp == 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version-with-hash }}
+        BUILD: ${{ inputs.build }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/stamp_app_version.py" "${{ inputs.app-dir }}" "$VERSION" "$BUILD"
+
+    - name: Generate package tarball
+      id: tar
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+        APP_ID: ${{ inputs.app-id }}
+        VERSION: ${{ inputs.version-with-hash }}
+        DIST: ${{ inputs.dist }}
+        NORMALISE: ${{ inputs.normalise-permissions }}
+      run: |
+        APP_ID="${APP_ID:-$(basename "$APP_DIR")}"
+        if [ "$NORMALISE" = true ]; then
+          find "$APP_DIR" -type d -exec chmod 755 {} +
+          find "$APP_DIR" -type f -exec chmod 644 {} +
+        fi
+        mkdir -p "$DIST"
+        out="$DIST/$APP_ID-$VERSION.tar.gz"
+        base=$(basename "$APP_DIR")
+        tar -czf "$out" --transform "s|^$base/|$APP_ID/|;s|^$base\$|$APP_ID|" -C "$(dirname "$APP_DIR")" "$base"
+        ls -la "$DIST"
+        echo "tarball=$out" >> "$GITHUB_OUTPUT"
+
+    - name: Verify package metadata
+      shell: bash
+      env:
+        TARBALL: ${{ steps.tar.outputs.tarball }}
+        APP_ID: ${{ inputs.app-id }}
+        APP_DIR: ${{ inputs.app-dir }}
+        REF: ${{ inputs.ref }}
+        BRANCH_VERSION: ${{ inputs.branch-version }}
+        REQUIRE_MANIFEST: ${{ inputs.require-manifest }}
+        REQUIRE_PYTHON: ${{ inputs.require-python }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/verify_package.py" "$TARBALL" "${APP_ID:-$(basename "$APP_DIR")}"

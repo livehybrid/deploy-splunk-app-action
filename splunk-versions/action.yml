@@ -1,0 +1,29 @@
+name: Splunk versions
+description: >-
+  The Splunk versions the estate supports, from splunk-versions.json at this action's ref:
+  a JSON list for a CI matrix, the Splunkbase compatibility list and the image each version runs.
+author: Will Searle <splunk@livehybrid.com>
+
+outputs:
+  matrix:
+    description: JSON list of the versions CI tests, e.g. ["10.4","10.6"]. Use with fromJSON().
+    value: ${{ steps.v.outputs.matrix }}
+  floor:
+    description: Oldest supported Splunk version.
+    value: ${{ steps.v.outputs.floor }}
+  newest:
+    description: Newest tested Splunk version (for single-leg jobs such as live canaries).
+    value: ${{ steps.v.outputs.newest }}
+  splunkbase:
+    description: Comma-separated Splunkbase compatibility list, newest first, e.g. 10.6,10.5,10.4.
+    value: ${{ steps.v.outputs.splunkbase }}
+  images:
+    description: JSON map of version to the splunk/splunk image tag it resolved to today.
+    value: ${{ steps.v.outputs.images }}
+
+runs:
+  using: composite
+  steps:
+    - id: v
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/splunk_versions.py" "$GITHUB_ACTION_PATH/../splunk-versions.json"

@@ -1,0 +1,240 @@
+"""Unit tests for the scripts behind the composite actions (splunk-versions, app-package).
+
+The verify tests build their own tarballs and read results back through tarfile and
+configparser directly, never through stamp_app_version.py, so a stamp bug cannot make
+the verify tests agree with it.
+"""
+import configparser
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tarfile
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import splunk_versions  # noqa: E402
+import stamp_app_version  # noqa: E402
+
+FIXTURE = ROOT / "tests" / "fixtures" / "TA-selftest"
+
+
+# ---------------------------------------------------------------- splunk-versions
+
+HUB = ["10.6.2.5", "10.6.2", "10.6.1", "10.6.0", "10.6.2.5-rhel9", "10.6.2-rhel9",
+       "10.4", "10.4.6", "10.4.5", "10.4-rhel9", "10.40.1", "latest"]
+
+
+def test_exact_floating_tag_is_preferred():
+    assert splunk_versions.resolve("10.4", HUB) == "10.4"
+
+
+def test_missing_floating_tag_resolves_to_newest_patch_never_dot_zero():
+    # Splunk publishes no 10.6 tag; 10.6 must mean the newest 10.6 image.
+    assert splunk_versions.resolve("10.6", HUB) == "10.6.2.5"
+
+
+def test_other_minor_lines_and_variants_do_not_match():
+    assert splunk_versions.resolve("10.4", ["10.40.1", "10.4-rhel9"]) is None
+    assert splunk_versions.resolve("10.8", HUB) is None
+
+
+def write_cfg(tmp_path, **over):
+    cfg = {"floor": "10.4", "test": ["10.4", "10.6"], "splunkbase": ["10.6", "10.5", "10.4"],
+           "fallback_images": {"10.4": "10.4.6", "10.6": "10.6.2.5"}}
+    cfg.update(over)
+    p = tmp_path / "v.json"
+    p.write_text(json.dumps(cfg))
+    return p
+
+
+@pytest.mark.parametrize("over", [
+    {"floor": "10.2"},                                  # floor not tested
+    {"test": ["10.2", "10.4", "10.6"]},                 # tests below the floor
+    {"splunkbase": ["10.4", "10.5", "10.6"]},           # not newest first
+    {"splunkbase": ["10.6", "10.5", "10.4", "10.3"]},   # claims below the floor
+    {"splunkbase": ["10.8", "10.6", "10.5", "10.4"]},   # claims above what is tested
+])
+def test_inconsistent_version_files_are_refused(tmp_path, over):
+    with pytest.raises(SystemExit):
+        splunk_versions.load(write_cfg(tmp_path, **over))
+
+
+def test_the_shipped_file_is_consistent():
+    cfg = splunk_versions.load(ROOT / "splunk-versions.json")
+    assert cfg["floor"] in cfg["test"]
+
+
+def run_versions(tmp_path, *args):
+    out = tmp_path / "out"
+    env = {**os.environ, "GITHUB_OUTPUT": str(out)}
+    subprocess.run([sys.executable, str(SCRIPTS / "splunk_versions.py"), *args], check=True, env=env,
+                   capture_output=True, text=True)
+    return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+
+def test_outputs_from_offline_tags(tmp_path):
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({"10.4": HUB, "10.6": HUB}))
+    got = run_versions(tmp_path, str(write_cfg(tmp_path)), "--offline-tags", str(tags))
+    assert json.loads(got["matrix"]) == ["10.4", "10.6"]
+    assert got["splunkbase"] == "10.6,10.5,10.4"
+    assert got["floor"] == "10.4" and got["newest"] == "10.6"
+    assert json.loads(got["images"]) == {"10.4": "10.4", "10.6": "10.6.2.5"}
+
+
+def test_splunkbase_list_for_the_publish_workflow(tmp_path):
+    r = subprocess.run([sys.executable, str(SCRIPTS / "splunk_versions.py"), str(write_cfg(tmp_path)), "--splunkbase"],
+                       capture_output=True, text=True, check=True)
+    assert r.stdout == "10.6,10.5,10.4\n"
+    bad = write_cfg(tmp_path, splunkbase=["10.6", "10.5", "10.4", "10.3"])
+    r = subprocess.run([sys.executable, str(SCRIPTS / "splunk_versions.py"), str(bad), "--splunkbase"],
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and not r.stdout
+
+
+def test_unreachable_hub_uses_the_fallback(tmp_path):
+    got = run_versions(tmp_path, str(write_cfg(tmp_path)), "--resolve", "10.6",
+                       "--offline-tags", str(tmp_path / "missing.json"))
+    assert got == {"image": "10.6.2.5"}
+
+
+# ---------------------------------------------------------------- stamp
+
+def read_conf(path):
+    c = configparser.ConfigParser(interpolation=None, strict=False)
+    c.read(path)
+    return c
+
+
+def test_stamp_replaces_versions_and_build_keeping_the_rest(tmp_path):
+    app = tmp_path / "TA-selftest"
+    shutil.copytree(FIXTURE, app)
+    stamp_app_version.main(str(app), "2.3.4+abc1234", "20304")
+    raw = (app / "default" / "app.conf").read_text()
+    c = read_conf(app / "default" / "app.conf")
+    assert c["launcher"]["version"] == c["id"]["version"] == "2.3.4+abc1234"
+    assert c["install"]["build"] == "20304"
+    assert c["install"]["is_configured"] == "0" and c["package"]["id"] == "TA-selftest"
+    assert raw.startswith("# Fixture for the shared actions' self-test.")
+    m = json.loads((app / "app.manifest").read_text())
+    assert m["info"]["id"]["version"] == "2.3.4+abc1234"
+    # Only info.id.version: a dependency's version is not the app's.
+    assert m["dependencies"]["some_dependency"]["version"] == "9.9.9"
+
+
+def test_stamp_adds_missing_keys_and_stanzas(tmp_path):
+    app = tmp_path / "TA-bare"
+    (app / "default").mkdir(parents=True)
+    (app / "default" / "app.conf").write_text("[launcher]\nauthor = x\n\n[ui]\nlabel = y\n")
+    stamp_app_version.main(str(app), "1.0.0+1234567", "10000")
+    c = read_conf(app / "default" / "app.conf")
+    assert c["launcher"]["version"] == "1.0.0+1234567" and c["launcher"]["author"] == "x"
+    assert c["id"]["version"] == "1.0.0+1234567"
+    assert c["install"]["build"] == "10000"
+    assert c["ui"]["label"] == "y"
+
+
+def test_stamp_refuses_a_non_numeric_build(tmp_path):
+    app = tmp_path / "TA-selftest"
+    shutil.copytree(FIXTURE, app)
+    with pytest.raises(SystemExit):
+        stamp_app_version.main(str(app), "1.0.0+1234567", "1.0.0")
+
+
+# ---------------------------------------------------------------- verify
+
+@pytest.fixture()
+def repo(tmp_path):
+    """A throwaway git repo so the verify script's own git calls have a HEAD."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    git = ["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q", str(r)], check=True)
+    (r / "f").write_text("x")
+    subprocess.run(git + ["add", "f"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
+    sha = subprocess.run(["git", "-C", str(r), "rev-parse", "--short", "HEAD"], capture_output=True,
+                         text=True, check=True).stdout.strip()
+    return r, sha
+
+
+def make_tarball(repo_dir, name, app_conf, manifest_version=None, top=None, extra=None):
+    src = repo_dir / "src" / (top or "TA-selftest")
+    (src / "default").mkdir(parents=True)
+    (src / "default" / "app.conf").write_text(app_conf)
+    if manifest_version is not None:
+        (src / "app.manifest").write_text(json.dumps({"info": {"id": {"version": manifest_version}}}))
+    for rel, text in (extra or {}).items():
+        (src / rel).write_text(text)
+    out = repo_dir / name
+    with tarfile.open(out, "w:gz") as t:
+        t.add(src, arcname=src.name)
+    return out
+
+
+def conf(version, build):
+    return f"[launcher]\nversion = {version}\n\n[id]\nversion = {version}\n\n[install]\nbuild = {build}\n"
+
+
+def verify(repo_dir, tarball, app="TA-selftest", **env):
+    e = {**os.environ, "REF": "refs/heads/feature", **env}
+    return subprocess.run([sys.executable, str(SCRIPTS / "verify_package.py"), str(tarball), app],
+                          cwd=repo_dir, env=e, capture_output=True, text=True)
+
+
+def test_verify_accepts_a_correct_branch_package(repo):
+    r, sha = repo
+    v = f"1.0.0+{sha}"
+    t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, "10000"), v)
+    res = verify(r, t)
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_verify_accepts_a_correct_tag_package(repo):
+    r, sha = repo
+    v = f"2.13.7+{sha}"
+    t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, "21307"), v)
+    res = verify(r, t, REF="refs/tags/v2.13.7")
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+@pytest.mark.parametrize("case", ["build", "launcher", "manifest", "name", "top", "no-manifest"])
+def test_verify_rejects_each_wrong_field(repo, case):
+    r, sha = repo
+    v = f"2.13.7+{sha}"
+    good_conf, mv, name, top = conf(v, "21307"), v, f"TA-selftest-{v}.tar.gz", None
+    if case == "build":
+        good_conf = conf(v, "1")
+    elif case == "launcher":
+        good_conf = good_conf.replace(f"[launcher]\nversion = {v}", "[launcher]\nversion = 0.0.1", 1)
+    elif case == "manifest":
+        mv = "0.0.1"
+    elif case == "name":
+        name = "TA-selftest.tar.gz"
+    elif case == "top":
+        top = "TA-other"
+    elif case == "no-manifest":
+        mv = None
+    t = make_tarball(r, name, good_conf, mv, top=top)
+    res = verify(r, t, REF="refs/tags/v2.13.7")
+    assert res.returncode != 0, f"{case}: verify passed a wrong package\n{res.stdout}"
+
+
+def test_verify_require_python(repo):
+    r, sha = repo
+    v = f"1.0.0+{sha}"
+    inputs = "[foo]\npython.required = 3.13\npython.version = python3\n\n[foo://x]\ninterval = 1\n"
+    restmap = "[script:h]\nhandlertype = python\n"
+    t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, "10000"), v,
+                     extra={"default/inputs.conf": inputs, "default/restmap.conf": restmap})
+    res = verify(r, t, REQUIRE_PYTHON="3.13")
+    assert res.returncode != 0 and "restmap.conf [script:h]" in res.stderr, res.stderr
+    assert "inputs.conf" not in res.stderr
+    assert verify(r, t).returncode == 0

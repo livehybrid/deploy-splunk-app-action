@@ -1,0 +1,15 @@
+name: Free runner disk
+description: >-
+  Delete preinstalled toolchains no Splunk job uses (.NET, Android SDK, GHC, CodeQL). Splunk refuses
+  searches below 5 GB free in its dispatch dir, and one or two Splunk images left ubuntu-24.04 at
+  about 13 GB (TA-aws-health, 26 Nov 2026); this takes it to about 31 GB.
+author: Will Searle <splunk@livehybrid.com>
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        df -h / | tail -1
+        sudo rm -r -f /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+        df -h / | tail -1

@@ -1,0 +1,54 @@
+name: Determine version
+description: >-
+  The app version for this ref: <tag>+<sha7> on a v* tag, <branch-version>+<sha7> otherwise, and
+  [install] build = MAJ*10000 + MIN*100 + PATCH from the numeric part, so build rises every release
+  (browsers cache app JS by build).
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  branch-version:
+    description: >-
+      Version for non-tag builds. "describe" derives it from the latest v* tag (git describe), so
+      branch artefacts never sort below the last release.
+    required: false
+    default: "1.0.0"
+  ref:
+    description: Git ref to version (default the run's ref). Exposed for the self-test.
+    required: false
+    default: ${{ github.ref }}
+
+outputs:
+  TAG_VERSION:
+    description: The version without the hash, e.g. 1.2.3.
+    value: ${{ steps.v.outputs.TAG_VERSION }}
+  VERSION_WITH_HASH:
+    description: <version>+<sha7>, written to app.conf and app.manifest.
+    value: ${{ steps.v.outputs.VERSION_WITH_HASH }}
+  BUILD:
+    description: Numeric [install] build.
+    value: ${{ steps.v.outputs.BUILD }}
+
+runs:
+  using: composite
+  steps:
+    - id: v
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+        BRANCH_VERSION: ${{ inputs.branch-version }}
+      run: |
+        SHORT=$(git rev-parse --short HEAD)
+        if [[ "$REF" == refs/tags/v* ]]; then
+          V="${REF#refs/tags/v}"
+        elif [ "$BRANCH_VERSION" = describe ]; then
+          git fetch --unshallow --tags 2>/dev/null || git fetch --tags 2>/dev/null || true
+          D=$(git describe --tags --match "v*" 2>/dev/null || true)
+          if [[ "$D" == v* ]]; then V="${D#v}"; else V="0.0.0-g${SHORT}"; fi
+        else
+          V="$BRANCH_VERSION"
+        fi
+        if ! [[ "${V%%[-+]*}" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]] || (( 10#${BASH_REMATCH[2]} > 99 || 10#${BASH_REMATCH[4]:-0} > 99 )); then
+          echo "::error::version $V does not fit the MAJ*10000+MIN*100+PATCH build scheme"; exit 1
+        fi
+        BUILD=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[4]:-0} ))
+        { echo "TAG_VERSION=$V"; echo "VERSION_WITH_HASH=$V+$SHORT"; echo "BUILD=$BUILD"; } | tee -a "$GITHUB_OUTPUT"

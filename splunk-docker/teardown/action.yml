@@ -1,0 +1,30 @@
+name: Tear down
+description: "docker compose down -v. Never fails. Call it with if: always()."
+author: Will Searle <splunk@livehybrid.com>
+
+inputs:
+  working-directory:
+    description: Directory holding the compose file.
+    required: false
+    default: docker
+  compose-args:
+    description: The same extra arguments given to start.
+    required: false
+    default: ""
+  quiet:
+    description: "true hides compose output."
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        COMPOSE_ARGS: ${{ inputs.compose-args }}
+        QUIET: ${{ inputs.quiet }}
+      run: |
+        # shellcheck disable=SC2086
+        if [ "$QUIET" = true ]; then docker compose $COMPOSE_ARGS down -v >/dev/null 2>&1 || true
+        else docker compose $COMPOSE_ARGS down -v || true; fi

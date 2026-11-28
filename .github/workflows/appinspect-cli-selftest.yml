@@ -34,7 +34,7 @@ jobs:
   selftest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       # `uses:` cannot take a variable, so the tag is written twice. Fail if the
       # reusable workflow and this test have drifted apart.
