@@ -22,7 +22,8 @@ concurrency:
 
 jobs:
   splunkbase-publish:
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: ubuntu-latest (26.04) has no Python 3.9.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
