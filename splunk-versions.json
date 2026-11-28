@@ -3,5 +3,7 @@
   "floor": "10.4",
   "test": ["10.4", "10.6"],
   "splunkbase": ["10.6", "10.5", "10.4"],
-  "fallback_images": {"10.4": "10.4.6", "10.6": "10.6.2.5"}
+  "fallback_images": {"10.4": "10.4.6", "10.6": "10.6.2.5"},
+  "_runners_comment": "GitHub runner per Splunk version for Splunk Docker jobs. Splunk 10.4's MongoDB KV store refuses Linux 6.19+ (SERVER-121912); ubuntu-24.04 and 26.04 runners run 7.0, ubuntu-22.04 runs 6.8 (28 Nov 2026). 10.6 uses the Postgres KV store.",
+  "runners": {"default": "ubuntu-24.04", "10.4": "ubuntu-22.04"}
 }

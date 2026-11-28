@@ -37,6 +37,7 @@ jobs:
     outputs:
       matrix: ${{ steps.v.outputs.matrix }}
       images: ${{ steps.v.outputs.images }}
+      runners: ${{ steps.v.outputs.runners }}
     steps:
       - uses: actions/checkout@v7
       - id: v
@@ -192,7 +193,7 @@ jobs:
 
   splunk:
     needs: versions
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.versions.outputs.runners)[matrix.splunk] }}
     strategy:
       fail-fast: false
       matrix:
@@ -211,6 +212,7 @@ jobs:
           working-directory: tests/fixtures/docker
           app-dir: stage/TA-selftest
           app-dir-mode: "755"
+          kvstore: require
       - name: Healthy the moment start returns, on the resolved image
         env:
           WANT: ${{ fromJSON(needs.versions.outputs.images)[matrix.splunk] }}
@@ -222,6 +224,7 @@ jobs:
           [ "$GOT" = "$WANT" ] || { echo "::error::started $GOT, versions said $WANT"; exit 1; }
           docker inspect --format '{{.Config.Image}}' selftest_splunk | grep -qx "splunk/splunk:$WANT"
           [ "$(stat -c %a stage/TA-selftest/bin)" = 755 ]
+          [ "${{ steps.start.outputs.kvstore }}" = ready ] || { echo "::error::kvstore output ${{ steps.start.outputs.kvstore }}"; exit 1; }
           [ "$SPLUNK_IMAGE_TAG" = "$WANT" ] || { echo "::error::start did not export SPLUNK_IMAGE_TAG ($SPLUNK_IMAGE_TAG)"; exit 1; }
       - name: Wait for the scripted input to launch
         run: |

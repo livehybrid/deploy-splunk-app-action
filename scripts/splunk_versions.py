@@ -10,8 +10,8 @@ If Docker Hub cannot be reached, the file's fallback_images entry is used with a
 usage: splunk_versions.py <splunk-versions.json> [--offline-tags tags.json]
        splunk_versions.py <splunk-versions.json> --resolve <version> [--offline-tags tags.json]
        splunk_versions.py <splunk-versions.json> --splunkbase   (prints the list, for publish-splunkbase.yml)
-Writes key=value lines to $GITHUB_OUTPUT (or stdout): matrix, floor, newest, splunkbase, images
-(or, with --resolve, image).
+Writes key=value lines to $GITHUB_OUTPUT (or stdout): matrix, floor, newest, splunkbase, images,
+runners (or, with --resolve, image).
 """
 import json, os, re, sys, urllib.request
 
@@ -55,9 +55,20 @@ def load(path):
         errs.append(f"splunkbase {sb} must end at the floor {floor}")
     if max(test, key=vtuple) != sb[0]:
         errs.append(f"newest tested {max(test, key=vtuple)} is not the newest Splunkbase version {sb[0]}")
+    runners = cfg.get("runners", {})
+    if runners and "default" not in runners:
+        errs.append("runners needs a default")
+    if any(k not in test and k != "default" for k in runners):
+        errs.append(f"runners names versions that are not tested: {sorted(set(runners) - set(test) - {'default'})}")
     if errs:
         sys.exit("splunk-versions.json is inconsistent:\n  " + "\n  ".join(errs))
     return cfg
+
+
+def runners_for(cfg):
+    r = cfg.get("runners", {})
+    default = r.get("default", "ubuntu-24.04")
+    return {v: r.get(v, default) for v in cfg["test"]}
 
 
 def opt(argv, name):
@@ -91,6 +102,7 @@ def main(argv):
         "newest": max(cfg["test"], key=vtuple),
         "splunkbase": ",".join(cfg["splunkbase"]),
         "images": json.dumps(images, sort_keys=True, separators=(",", ":")),
+        "runners": json.dumps(runners_for(cfg), sort_keys=True, separators=(",", ":")),
     }
     dest = os.environ.get("GITHUB_OUTPUT")
     text = "".join(f"{k}={v}\n" for k, v in out.items())

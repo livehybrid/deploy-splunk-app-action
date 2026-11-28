@@ -87,6 +87,21 @@ def test_outputs_from_offline_tags(tmp_path):
     assert got["splunkbase"] == "10.6,10.5,10.4"
     assert got["floor"] == "10.4" and got["newest"] == "10.6"
     assert json.loads(got["images"]) == {"10.4": "10.4", "10.6": "10.6.2.5"}
+    assert json.loads(got["runners"]) == {"10.4": "ubuntu-24.04", "10.6": "ubuntu-24.04"}
+
+
+def test_runner_per_version(tmp_path):
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({"10.4": HUB, "10.6": HUB}))
+    cfg = write_cfg(tmp_path, runners={"default": "ubuntu-24.04", "10.4": "ubuntu-22.04"})
+    got = run_versions(tmp_path, str(cfg), "--offline-tags", str(tags))
+    assert json.loads(got["runners"]) == {"10.4": "ubuntu-22.04", "10.6": "ubuntu-24.04"}
+
+
+@pytest.mark.parametrize("runners", [{"10.4": "ubuntu-22.04"}, {"default": "x", "10.2": "y"}])
+def test_bad_runner_maps_are_refused(tmp_path, runners):
+    with pytest.raises(SystemExit):
+        splunk_versions.load(write_cfg(tmp_path, runners=runners))
 
 
 def test_splunkbase_list_for_the_publish_workflow(tmp_path):
