@@ -17,8 +17,15 @@ inputs:
     description: steps.<app-version>.outputs.VERSION_WITH_HASH
     required: true
   build:
-    description: steps.<app-version>.outputs.BUILD
-    required: true
+    description: steps.<app-version>.outputs.BUILD (ignored with build-scheme keep).
+    required: false
+    default: ""
+  build-scheme:
+    description: >-
+      derived: stamp and require [install] build = MAJ*10000+MIN*100+PATCH. keep: leave the build
+      the app's own build wrote (ucc-gen writes a Unix timestamp) and require a positive integer.
+    required: false
+    default: derived
   branch-version:
     description: The same branch-version given to app-version (the verify step recomputes the version itself).
     required: false
@@ -45,6 +52,10 @@ inputs:
       python.required = <this> and python.version = python3.
     required: false
     default: ""
+  check-certifi:
+    description: Fail if a bundled certifi still trusts the compromised eMudhra root (passes when none is bundled).
+    required: false
+    default: "true"
   ref:
     description: Git ref (default the run's ref). Exposed for the self-test.
     required: false
@@ -62,9 +73,24 @@ runs:
       if: inputs.stamp == 'true'
       shell: bash
       env:
+        APP_DIR: ${{ inputs.app-dir }}
         VERSION: ${{ inputs.version-with-hash }}
         BUILD: ${{ inputs.build }}
-      run: python3 "$GITHUB_ACTION_PATH/../scripts/stamp_app_version.py" "${{ inputs.app-dir }}" "$VERSION" "$BUILD"
+        SCHEME: ${{ inputs.build-scheme }}
+      run: |
+        case "$SCHEME" in
+          derived) [ -n "$BUILD" ] || { echo "::error::build-scheme derived needs the build input"; exit 1; }
+                   python3 "$GITHUB_ACTION_PATH/../scripts/stamp_app_version.py" "$APP_DIR" "$VERSION" "$BUILD" ;;
+          keep)    python3 "$GITHUB_ACTION_PATH/../scripts/stamp_app_version.py" "$APP_DIR" "$VERSION" keep ;;
+          *)       echo "::error::build-scheme must be derived or keep"; exit 1 ;;
+        esac
+
+    - name: Bundled certifi does not trust the compromised eMudhra root
+      if: inputs.check-certifi == 'true'
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/check_bundled_certifi.py" "$APP_DIR"
 
     - name: Generate package tarball
       id: tar
@@ -98,4 +124,5 @@ runs:
         BRANCH_VERSION: ${{ inputs.branch-version }}
         REQUIRE_MANIFEST: ${{ inputs.require-manifest }}
         REQUIRE_PYTHON: ${{ inputs.require-python }}
+        BUILD_SCHEME: ${{ inputs.build-scheme }}
       run: python3 "$GITHUB_ACTION_PATH/../scripts/verify_package.py" "$TARBALL" "${APP_ID:-$(basename "$APP_DIR")}"

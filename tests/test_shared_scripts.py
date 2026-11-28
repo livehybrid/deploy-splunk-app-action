@@ -227,6 +227,23 @@ def test_verify_rejects_each_wrong_field(repo, case):
     assert res.returncode != 0, f"{case}: verify passed a wrong package\n{res.stdout}"
 
 
+@pytest.mark.parametrize("build,ok", [("1795718226", True), ("", False), ("0", False), ("1.0", False)])
+def test_verify_keep_scheme_needs_a_positive_integer_build(repo, build, ok):
+    r, sha = repo
+    v = f"1.0.0+{sha}"
+    t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, build), v)
+    assert (verify(r, t, BUILD_SCHEME="keep").returncode == 0) is ok
+    assert verify(r, t).returncode != 0  # derived wants 10000
+
+
+def test_stamp_keep_leaves_the_build_alone(tmp_path):
+    app = tmp_path / "TA-selftest"
+    shutil.copytree(FIXTURE, app)
+    stamp_app_version.main(str(app), "1.2.3+abc1234", "keep")
+    c = read_conf(app / "default" / "app.conf")
+    assert c["install"]["build"] == "1" and c["id"]["version"] == "1.2.3+abc1234"
+
+
 def test_verify_require_python(repo):
     r, sha = repo
     v = f"1.0.0+{sha}"

@@ -143,6 +143,20 @@ jobs:
           tar -tvzf "$TARBALL" | awk '{print $1}' | sort -u | tee modes
           ! grep -v -E '^(drwxr-xr-x|-rw-r--r--)$' modes
 
+      - name: Package keeping the build ucc-gen wrote
+        id: keep
+        run: |
+          mkdir -p keep && cp -r tests/fixtures/TA-selftest keep/
+          sed -i 's/^build = 1$/build = 1795718226/' keep/TA-selftest/default/app.conf
+      - uses: ./app-package
+        with:
+          app-dir: keep/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build-scheme: keep
+          dist: dist-keep
+      - name: The kept build survived
+        run: tar -xzOf dist-keep/*.tar.gz TA-selftest/default/app.conf | grep -qx "build = 1795718226"
+
       - name: Unstamped package must fail verification
         id: unstamped
         continue-on-error: true

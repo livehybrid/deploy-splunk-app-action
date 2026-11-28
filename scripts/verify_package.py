@@ -3,7 +3,8 @@
 
 usage: verify_package.py <tarball> <app-id>
 env:   REF (default GITHUB_REF), BRANCH_VERSION (default 1.0.0, or "describe"),
-       REQUIRE_MANIFEST (default true), REQUIRE_PYTHON (e.g. 3.13; empty skips)
+       REQUIRE_MANIFEST (default true), REQUIRE_PYTHON (e.g. 3.13; empty skips),
+       BUILD_SCHEME (derived: build must be MAJ*10000+MIN*100+PATCH; keep: any positive integer)
 
 The expected version is recomputed here from the ref and git, never read from the step that
 stamped the package: a verify that reads the stamp's own variables agrees with its bugs.
@@ -74,7 +75,14 @@ def main(path, app):
     elif ENV.get("REQUIRE_MANIFEST", "true") == "true":
         bad.append("no app.manifest")
     print(path, got, "want", want, "build", want_build)
-    bad += [f"{k}={v!r}" for k, v in got.items() if v != (want_build if k == "install.build" else want)]
+    keep = ENV.get("BUILD_SCHEME", "derived") == "keep"
+    for k, v in got.items():
+        if k == "install.build":
+            ok = bool(re.fullmatch(r"[1-9]\d*", v or "")) if keep else v == want_build
+        else:
+            ok = v == want
+        if not ok:
+            bad.append(f"{k}={v!r}")
     py = ENV.get("REQUIRE_PYTHON", "")
     if py:
         for name, raw in pyconfs.items():

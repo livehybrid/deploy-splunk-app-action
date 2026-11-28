@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stamp a built Splunk app with its version and build.
 
-usage: stamp_app_version.py <app-dir> <version-with-hash> <build>
+usage: stamp_app_version.py <app-dir> <version-with-hash> <build|keep>
 
 Sets [launcher] version, [id] version and [install] build in default/app.conf (adding a
 missing key or stanza, editing lines in place so comments and order survive) and
@@ -58,13 +58,12 @@ def main(app_dir, version, build):
     conf = app / "default" / "app.conf"
     if not conf.is_file():
         sys.exit(f"{conf} not found")
-    if not re.fullmatch(r"\d+", build):
+    if build != "keep" and not re.fullmatch(r"\d+", build):
         sys.exit(f"build {build!r} is not numeric")
-    conf.write_text(set_keys(conf.read_text(), {
-        "launcher": {"version": version},
-        "id": {"version": version},
-        "install": {"build": build},
-    }))
+    wanted = {"launcher": {"version": version}, "id": {"version": version}}
+    if build != "keep":
+        wanted["install"] = {"build": build}
+    conf.write_text(set_keys(conf.read_text(), wanted))
     manifest = app / "app.manifest"
     if manifest.is_file():
         m = json.loads(manifest.read_text())
