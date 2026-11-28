@@ -23,7 +23,7 @@ outputs:
   runners:
     description: >-
       JSON map of version to the GitHub runner its Splunk Docker jobs need, e.g.
-      runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
+      runs-on: fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] in an expression
       (10.4's MongoDB KV store does not start on the ubuntu-24.04/26.04 kernels).
     value: ${{ steps.v.outputs.runners }}
 
