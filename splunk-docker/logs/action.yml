@@ -36,6 +36,7 @@ runs:
         FILES: ${{ inputs.files }}
         N: ${{ inputs.tail }}
       run: |
+        export SPLUNK_IMAGE_TAG="${SPLUNK_IMAGE_TAG:-logs}" SPLUNK_IMAGE="${SPLUNK_IMAGE:-splunk/splunk:logs}"
         for s in $SERVICES; do echo "::group::compose logs $s"; docker compose logs --tail "$N" "$s" || true; echo "::endgroup::"; done
         if [ -n "$C" ]; then
           echo "::group::files in $C"

@@ -222,6 +222,7 @@ jobs:
           [ "$GOT" = "$WANT" ] || { echo "::error::started $GOT, versions said $WANT"; exit 1; }
           docker inspect --format '{{.Config.Image}}' selftest_splunk | grep -qx "splunk/splunk:$WANT"
           [ "$(stat -c %a stage/TA-selftest/bin)" = 755 ]
+          [ "$SPLUNK_IMAGE_TAG" = "$WANT" ] || { echo "::error::start did not export SPLUNK_IMAGE_TAG ($SPLUNK_IMAGE_TAG)"; exit 1; }
       - name: Wait for the scripted input to launch
         run: |
           for i in $(seq 1 30); do
@@ -303,6 +304,11 @@ jobs:
       - name: Tear down
         if: always()
         uses: ./splunk-docker/teardown
+        # Blank the exported tag: teardown must work for a caller that never ran start
+        # in this job's env (and for compose files that require the variable).
+        env:
+          SPLUNK_IMAGE_TAG: ""
+          SPLUNK_IMAGE: ""
         with:
           working-directory: tests/fixtures/docker
       - name: Nothing left running

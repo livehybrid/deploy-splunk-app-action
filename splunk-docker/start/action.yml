@@ -81,4 +81,6 @@ runs:
         else
           docker compose $COMPOSE_ARGS up -d --wait --wait-timeout "$WAIT"
         fi
+        # Later steps (tests, logs, teardown) interpolate the same compose file.
+        { echo "SPLUNK_IMAGE_TAG=$SPLUNK_IMAGE_TAG"; echo "SPLUNK_IMAGE=$SPLUNK_IMAGE"; } >> "$GITHUB_ENV"
         echo "Splunk image: $SPLUNK_IMAGE ($(docker image inspect --format '{{index .RepoDigests 0}}' "$SPLUNK_IMAGE" 2>/dev/null || echo 'digest unknown'))"
