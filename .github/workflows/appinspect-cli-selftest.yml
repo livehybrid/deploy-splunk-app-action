@@ -6,7 +6,8 @@
 # waiver failed the build anyway. Ported from the selftest in the retired fork
 # livehybrid/appinspect-cli-action.
 #
-# The package is TA-aws-trusted-advisor 1.2.2 with a local/ directory added,
+# The package is TA-aws-trusted-advisor 1.2.4 (python.required = 3.13; 1.2.2 set
+# 3.9, which AppInspect 4.4 fails outright) with a local/ directory added,
 # which AppInspect reports as a real `failure` under the cloud tag.
 name: appinspect-cli selftest
 
@@ -49,7 +50,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v1.2.2 --repo livehybrid/TA-aws-trusted-advisor --pattern '*.tar.gz' --dir clean
+          gh release download v1.2.4 --repo livehybrid/TA-aws-trusted-advisor --pattern '*.tar.gz' --dir clean
           mkdir -p pkg tamper && tar -xzf clean/*.tar.gz -C tamper
           mkdir -p tamper/TA-aws-trusted-advisor/local
           printf '[install]\nis_configured = 1\n' > tamper/TA-aws-trusted-advisor/local/app.conf
