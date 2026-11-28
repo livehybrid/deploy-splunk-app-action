@@ -19,7 +19,7 @@ inputs:
       compiled extension for another Python (e.g. grpcio's cpython-39 .so). warn: annotate only.
       off: skip.
     required: false
-    default: warn
+    default: require
 
 runs:
   using: "composite"

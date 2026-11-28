@@ -190,6 +190,15 @@ jobs:
           build: ${{ steps.branch.outputs.BUILD }}
           check-vendored-python: require
           dist: dist-vend39
+      - name: Vendored for 3.9 must fail with the default mode
+        id: vend39default
+        continue-on-error: true
+        uses: ./app-package
+        with:
+          app-dir: vend39/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.branch.outputs.BUILD }}
+          dist: dist-vend39default
       - name: Vendored for 3.9 passes warn
         uses: ./app-package
         with:
@@ -201,9 +210,11 @@ jobs:
       - name: The 3.9 build stopped at the vendored check
         env:
           VEND39: ${{ steps.vend39.outcome }}
+          VEND39DEFAULT: ${{ steps.vend39default.outcome }}
         run: |
-          echo "vend39=$VEND39"
-          [ "$VEND39" = failure ]
+          echo "vend39=$VEND39 vend39default=$VEND39DEFAULT"
+          [ "$VEND39" = failure ] && [ "$VEND39DEFAULT" = failure ]
+          ! ls dist-vend39default/*.tar.gz 2>/dev/null
           # It failed before writing a tarball, so it was this check and not a later one.
           ! ls dist-vend39/*.tar.gz 2>/dev/null
           ls dist-vend313/*.tar.gz dist-vend39warn/*.tar.gz
