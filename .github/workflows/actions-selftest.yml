@@ -317,3 +317,36 @@ jobs:
       - name: Nothing left running
         if: always()
         run: '[ -z "$(docker ps -q --filter name=selftest_splunk)" ]'
+
+  kvstore-guard:
+    # The KV store check must fail where the KV store really is broken: Splunk 10.4
+    # on ubuntu-24.04 (kernel 7.0, SERVER-121912). If GitHub's kernel or Splunk's
+    # MongoDB changes, this goes red and the runners map in splunk-versions.json can go.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./splunk-docker/free-disk
+      - run: mkdir -p stage && cp -r tests/fixtures/TA-selftest stage/
+      - name: Start 10.4 on ubuntu-24.04 requiring the KV store
+        id: start
+        continue-on-error: true
+        uses: ./splunk-docker/start
+        with:
+          version: "10.4"
+          working-directory: tests/fixtures/docker
+          app-dir: stage/TA-selftest
+          app-dir-mode: "755"
+          kvstore: require
+      - name: It failed on the KV store, not on start
+        env:
+          OUTCOME: ${{ steps.start.outcome }}
+          KV: ${{ steps.start.outputs.kvstore }}
+        run: |
+          echo "outcome=$OUTCOME kvstore=$KV kernel=$(uname -r)"
+          # Positive control: splunkd itself is up, so the failure is the KV store.
+          curl -fsk -u admin:Changeme1! https://127.0.0.1:8089/services/server/info >/dev/null
+          [ "$OUTCOME" = failure ] && [ "$KV" = failed ]
+      - if: always()
+        uses: ./splunk-docker/teardown
+        with:
+          working-directory: tests/fixtures/docker
