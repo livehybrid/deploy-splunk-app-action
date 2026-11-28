@@ -172,6 +172,15 @@ cannot be reached, `fallback_images` in the file is used, with a warning.
 | `floor`, `newest` | `10.4`, `10.6` |
 | `splunkbase` | `10.6,10.5,10.4` |
 | `images` | `{"10.4":"10.4","10.6":"10.6.2.5"}` |
+| `runners` | `{"10.4":"ubuntu-22.04","10.6":"ubuntu-24.04"}`: the runner each version's Splunk Docker jobs need |
+
+Splunk 10.4's MongoDB KV store refuses Linux 6.19 and newer (SERVER-121912), and
+GitHub's ubuntu-24.04 and 26.04 runners run 7.0 (28 Nov 2026), so a 10.4 leg there
+has no KV store. Jobs on GitHub-hosted runners take
+`runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}`;
+repos on their own runners (`vars.CI_RUNS_ON`) keep their own `runs-on`. `start`
+waits for the KV store and warns when it is not ready (`kvstore: require` fails
+instead, for apps that use it).
 
 ```yaml
 jobs:

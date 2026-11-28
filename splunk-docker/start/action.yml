@@ -35,6 +35,21 @@ inputs:
     description: Mode for app-dir. 777 when Splunk must write local/ into a bind mount, 755 when it only reads.
     required: false
     default: "777"
+  kvstore:
+    description: >-
+      After start, wait for the KV store to report ready. warn (default): annotate if it does not;
+      require: fail (use it when the app or its tests use the KV store); ignore: skip. Splunk 10.4's
+      MongoDB KV store fails on the ubuntu-24.04/26.04 kernels; use the splunk-versions runners output.
+    required: false
+    default: warn
+  mgmt-url:
+    description: Management URL on the runner, for the KV store check.
+    required: false
+    default: https://127.0.0.1:8089
+  splunk-password:
+    description: admin password, for the KV store check.
+    required: false
+    default: Changeme1!
   quiet:
     description: "true hides compose output (for live jobs whose logs are kept short)."
     required: false
@@ -44,6 +59,9 @@ outputs:
   image:
     description: The splunk/splunk tag that was started.
     value: ${{ steps.img.outputs.image }}
+  kvstore:
+    description: KV store status after start (ready, failed, starting, unknown, or skipped).
+    value: ${{ steps.kv.outputs.status }}
 
 runs:
   using: composite
@@ -84,3 +102,26 @@ runs:
         # Later steps (tests, logs, teardown) interpolate the same compose file.
         { echo "SPLUNK_IMAGE_TAG=$SPLUNK_IMAGE_TAG"; echo "SPLUNK_IMAGE=$SPLUNK_IMAGE"; } >> "$GITHUB_ENV"
         echo "Splunk image: $SPLUNK_IMAGE ($(docker image inspect --format '{{index .RepoDigests 0}}' "$SPLUNK_IMAGE" 2>/dev/null || echo 'digest unknown'))"
+    - id: kv
+      shell: bash
+      env:
+        MODE: ${{ inputs.kvstore }}
+        URL: ${{ inputs.mgmt-url }}
+        PW: ${{ inputs.splunk-password }}
+        VERSION: ${{ steps.img.outputs.image }}
+      run: |
+        if [ "$MODE" = ignore ]; then echo "status=skipped" >> "$GITHUB_OUTPUT"; exit 0; fi
+        st=unknown
+        for i in $(seq 1 36); do
+          st=$(curl -sk -u "admin:$PW" "$URL/services/kvstore/status?output_mode=json" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['entry'][0]['content']['current']['status'])" 2>/dev/null || echo unknown)
+          case "$st" in ready|failed) break ;; esac
+          sleep 5
+        done
+        echo "status=$st" >> "$GITHUB_OUTPUT"
+        echo "KV store: $st (splunk/splunk:$VERSION, kernel $(uname -r))"
+        if [ "$st" != ready ]; then
+          msg="KV store is $st on splunk/splunk:$VERSION (kernel $(uname -r)). Splunk 10.4's MongoDB refuses Linux 6.19+; run this leg on the splunk-versions runners output."
+          if [ "$MODE" = require ]; then echo "::error::$msg"; exit 1; fi
+          echo "::warning::$msg"
+        fi
