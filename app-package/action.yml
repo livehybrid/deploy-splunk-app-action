@@ -56,6 +56,17 @@ inputs:
     description: Fail if a bundled certifi still trusts the compromised eMudhra root (passes when none is bundled).
     required: false
     default: "true"
+  runtime-python:
+    description: Python the app runs on in Splunk (python.required); vendored libraries are checked against it.
+    required: false
+    default: "3.13"
+  check-vendored-python:
+    description: >-
+      require: fail if a vendored library excludes runtime-python (Requires-Python) or carries a
+      compiled extension for another Python (e.g. grpcio's cpython-39 .so). warn: annotate only.
+      off: skip. Passes when nothing is vendored.
+    required: false
+    default: warn
   ref:
     description: Git ref (default the run's ref). Exposed for the self-test.
     required: false
@@ -91,6 +102,15 @@ runs:
       env:
         APP_DIR: ${{ inputs.app-dir }}
       run: python3 "$GITHUB_ACTION_PATH/../scripts/check_bundled_certifi.py" "$APP_DIR"
+
+    - name: Vendored libraries match the runtime Python
+      if: inputs.check-vendored-python != 'off'
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+        RUNTIME: ${{ inputs.runtime-python }}
+        MODE: ${{ inputs.check-vendored-python }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/check_vendored_python.py" "$APP_DIR" --runtime "$RUNTIME" --mode "$MODE"
 
     - name: Generate package tarball
       id: tar

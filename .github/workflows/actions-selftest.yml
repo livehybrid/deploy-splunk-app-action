@@ -158,6 +158,56 @@ jobs:
       - name: The kept build survived
         run: tar -xzOf dist-keep/*.tar.gz TA-selftest/default/app.conf | grep -qx "build = 1795718226"
 
+      # Vendored libraries vs the runtime Python, with real grpcio wheels (solnlib pulls
+      # grpcio into every UCC add-on; a 3.9 build ships cygrpc.cpython-39-*.so).
+      - name: Stage real grpcio wheels built for 3.9 and for 3.13
+        run: |
+          for py in 3.9 3.13; do
+            nd=${py/./}
+            pip download --quiet --no-deps --only-binary=:all: --python-version "$py" \
+              --platform manylinux2014_x86_64 grpcio==1.80.1 -d "wheels/$nd"
+            mkdir -p "vend$nd" && cp -r tests/fixtures/TA-selftest "vend$nd/" && mkdir -p "vend$nd/TA-selftest/lib"
+            python3 -c "import zipfile,glob,sys; zipfile.ZipFile(glob.glob(sys.argv[1]+'/*.whl')[0]).extractall(sys.argv[2])" "wheels/$nd" "vend$nd/TA-selftest/lib"
+          done
+          # Positive control: each staged app really holds the extension for its Python.
+          ls vend39/TA-selftest/lib/grpc/_cython/ | grep -x 'cygrpc.cpython-39-x86_64-linux-gnu.so'
+          ls vend313/TA-selftest/lib/grpc/_cython/ | grep -x 'cygrpc.cpython-313-x86_64-linux-gnu.so'
+      - name: Vendored for 3.13 passes require
+        uses: ./app-package
+        with:
+          app-dir: vend313/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.branch.outputs.BUILD }}
+          check-vendored-python: require
+          dist: dist-vend313
+      - name: Vendored for 3.9 must fail require
+        id: vend39
+        continue-on-error: true
+        uses: ./app-package
+        with:
+          app-dir: vend39/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.branch.outputs.BUILD }}
+          check-vendored-python: require
+          dist: dist-vend39
+      - name: Vendored for 3.9 passes warn
+        uses: ./app-package
+        with:
+          app-dir: vend39/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.branch.outputs.BUILD }}
+          check-vendored-python: warn
+          dist: dist-vend39warn
+      - name: The 3.9 build stopped at the vendored check
+        env:
+          VEND39: ${{ steps.vend39.outcome }}
+        run: |
+          echo "vend39=$VEND39"
+          [ "$VEND39" = failure ]
+          # It failed before writing a tarball, so it was this check and not a later one.
+          ! ls dist-vend39/*.tar.gz 2>/dev/null
+          ls dist-vend313/*.tar.gz dist-vend39warn/*.tar.gz
+
       - name: Unstamped package must fail verification
         id: unstamped
         continue-on-error: true
