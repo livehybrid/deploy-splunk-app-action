@@ -1,5 +1,11 @@
 on:
   workflow_call:
+    inputs:
+      runs-on:
+        # Optional runner label, e.g. a private repo's self-hosted runner (hosted minutes are billed there).
+        required: false
+        type: string
+        default: ubuntu-latest
     secrets:
       splunkbase_username:
         required: true
@@ -11,7 +17,7 @@ jobs:
     # Secrets follow github.actor privileges: dependabot-actor runs receive none,
     # so the Splunkbase auth below can only fail. CLI AppInspect still runs.
     if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on }}
     steps:
       # Must come BEFORE download-artifact, so the artifact is not disturbed.
       #
