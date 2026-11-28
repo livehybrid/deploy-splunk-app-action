@@ -68,7 +68,7 @@ def main(app_dir, version, build):
     if manifest.is_file():
         m = json.loads(manifest.read_text())
         m.setdefault("info", {}).setdefault("id", {})["version"] = version
-        manifest.write_text(json.dumps(m, indent=4) + "\n")
+        manifest.write_text(json.dumps(m, indent=4, ensure_ascii=False) + "\n")
     print(f"stamped {app.name}: version {version}, build {build}"
           + ("" if manifest.is_file() else " (no app.manifest)"))
 
