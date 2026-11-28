@@ -270,3 +270,84 @@ def test_verify_require_python(repo):
     assert res.returncode != 0 and "restmap.conf [script:h]" in res.stderr, res.stderr
     assert "inputs.conf" not in res.stderr
     assert verify(r, t).returncode == 0
+
+
+# ---------------------------------------------------------------- check_vendored_python
+
+import check_vendored_python  # noqa: E402
+
+
+def dist(lib, name, version, requires_python=None, tags=("py3-none-any",)):
+    info = lib / f"{name.replace('-', '_')}-{version}.dist-info"
+    info.mkdir(parents=True)
+    meta = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+    if requires_python:
+        meta += f"Requires-Python: {requires_python}\n"
+    (info / "METADATA").write_text(meta)
+    (info / "WHEEL").write_text("Wheel-Version: 1.0\n" + "".join(f"Tag: {t}\n" for t in tags))
+
+
+def run_check(app, *args):
+    return subprocess.run([sys.executable, str(SCRIPTS / "check_vendored_python.py"), str(app), *args],
+                          capture_output=True, text=True)
+
+
+def test_vendored_pure_python_for_the_runtime_passes(tmp_path):
+    lib = tmp_path / "TA-x" / "lib"
+    dist(lib, "requests", "2.34.2", ">=3.10")
+    dist(lib, "splunk-sdk", "3.0.1", ">=3.13")
+    dist(lib, "protobuf", "6.33.6", ">=3.9", tags=("cp39-abi3-manylinux2014_x86_64",))
+    (lib / "google" / "_upb").mkdir(parents=True)
+    (lib / "google" / "_upb" / "_message.abi3.so").write_bytes(b"\x7fELF")
+    res = run_check(tmp_path / "TA-x")
+    assert res.returncode == 0, res.stderr
+    assert "requests 2.34.2 (lib)" in res.stdout and "3 vendored distribution(s)" in res.stdout
+
+
+def test_nothing_vendored_passes(tmp_path):
+    (tmp_path / "viz" / "appserver").mkdir(parents=True)
+    assert run_check(tmp_path / "viz").returncode == 0
+
+
+@pytest.mark.parametrize("built_on", ["3.9", "3.11", "3.14"])
+def test_compiled_extension_for_another_python_fails(tmp_path, built_on):
+    nodot = built_on.replace(".", "")
+    lib = tmp_path / "TA-x" / "lib"
+    (lib / "grpc" / "_cython").mkdir(parents=True)
+    (lib / "grpc" / "_cython" / f"cygrpc.cpython-{nodot}-x86_64-linux-gnu.so").write_bytes(b"\x7fELF")
+    res = run_check(tmp_path / "TA-x")
+    assert res.returncode == 1 and f"compiled for Python {built_on}" in res.stderr, res.stderr
+
+
+def test_wheel_tag_for_another_python_fails_even_without_a_tagged_file(tmp_path):
+    lib = tmp_path / "TA-x" / "lib"
+    dist(lib, "grpcio", "1.80.1", ">=3.9", tags=("cp39-cp39-manylinux2014_x86_64",))
+    res = run_check(tmp_path / "TA-x")
+    assert res.returncode == 1 and "cp39-cp39-manylinux2014_x86_64" in res.stderr, res.stderr
+
+
+def test_os_dependent_libraries_are_checked_too(tmp_path):
+    third = tmp_path / "TA-x" / "lib" / "3rdparty" / "linux" / "x86_64" / "python39" / "nacl"
+    third.mkdir(parents=True)
+    (third / "_sodium.abi3.so").write_bytes(b"\x7fELF")
+    (third.parent / "_cffi_backend.cpython-39-x86_64-linux-gnu.so").write_bytes(b"\x7fELF")
+    res = run_check(tmp_path / "TA-x")
+    assert res.returncode == 1 and "python39/_cffi_backend" in res.stderr, res.stderr
+
+
+def test_requires_python_excluding_the_runtime_fails(tmp_path):
+    lib = tmp_path / "TA-x" / "lib"
+    dist(lib, "future-only", "1.0", ">=3.14")
+    dist(lib, "old-only", "1.0", "<3.10")
+    res = run_check(tmp_path / "TA-x")
+    assert res.returncode == 1 and "future-only" in res.stderr and "old-only" in res.stderr, res.stderr
+    # On a 3.9 runtime old-only is fine and future-only still is not.
+    res39 = run_check(tmp_path / "TA-x", "--runtime", "3.9")
+    assert "old-only" not in res39.stderr and "future-only" in res39.stderr
+
+
+def test_warn_mode_reports_without_failing(tmp_path):
+    lib = tmp_path / "TA-x" / "lib"
+    dist(lib, "grpcio", "1.80.1", ">=3.9", tags=("cp39-cp39-manylinux2014_x86_64",))
+    res = run_check(tmp_path / "TA-x", "--mode", "warn")
+    assert res.returncode == 0 and "::warning::" in res.stdout

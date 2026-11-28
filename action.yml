@@ -4,9 +4,22 @@ author: Will Searle <splunk@livehybrid.com>
 
 inputs:
   python-version:
-    description: Python version to use for the environment.
+    description: >-
+      Python that runs ucc-gen, which vendors whatever pip resolves for it into lib/. Match the
+      runtime: every supported Splunk (10.4+) runs add-ons on 3.13.
     required: false
-    default: "3.9"
+    default: "3.13"
+  runtime-python:
+    description: Python the add-on runs on in Splunk (python.required).
+    required: false
+    default: "3.13"
+  check-vendored-python:
+    description: >-
+      require: fail if a vendored library excludes runtime-python (Requires-Python) or carries a
+      compiled extension for another Python (e.g. grpcio's cpython-39 .so). warn: annotate only.
+      off: skip.
+    required: false
+    default: warn
 
 runs:
   using: "composite"
@@ -49,6 +62,14 @@ runs:
       - name: Bundled certifi does not trust the compromised eMudhra root
         shell: bash
         run: python3 "${{ github.action_path }}/scripts/check_bundled_certifi.py" output
+
+      - name: Vendored libraries match the runtime Python
+        if: inputs.check-vendored-python != 'off'
+        shell: bash
+        env:
+          RUNTIME: ${{ inputs.runtime-python }}
+          MODE: ${{ inputs.check-vendored-python }}
+        run: python3 "${{ github.action_path }}/scripts/check_vendored_python.py" output --runtime "$RUNTIME" --mode "$MODE"
 
       - name: Generate Package tarball
         shell: bash

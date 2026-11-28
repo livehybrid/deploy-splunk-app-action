@@ -33,7 +33,14 @@ Builds a UCC add-on with `ucc-gen`, packages it as a tarball versioned
 
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
-| `python-version` | Python version used to build. | No | `3.9` |
+| `python-version` | Python that runs `ucc-gen`; pip vendors libraries for this interpreter, so match the runtime. | No | `3.13` |
+| `runtime-python` | Python the add-on runs on in Splunk (`python.required`). | No | `3.13` |
+| `check-vendored-python` | `require`, `warn` or `off`: vendored libraries must admit `runtime-python` (Requires-Python) and carry no compiled extension for another Python. | No | `warn` |
+
+Every supported Splunk (10.4+) runs add-ons on Python 3.13. An add-on built on 3.9
+ships 3.9 wheels: grpcio (pulled in by solnlib's OpenTelemetry exporter) arrives as
+`grpc/_cython/cygrpc.cpython-39-x86_64-linux-gnu.so`, which 3.13 cannot load. The
+vendored-libraries check also prints every vendored distribution and version.
 
 It uploads the artifact `dist` for later jobs to consume. It declares no
 outputs, and it does **not** run AppInspect: that is the `appinspect-cli`
@@ -46,7 +53,7 @@ jobs:
     steps:
       - uses: livehybrid/deploy-splunk-app-action@v1
         with:
-          python-version: "3.11"
+          check-vendored-python: require
 ```
 
 If you need control over the build (a different app directory, permission
@@ -209,7 +216,8 @@ writes `dist/<app>-<version>.tar.gz` and verifies the tarball against a version
 it recomputes from the ref and git itself. Inputs: `app-dir` (required),
 `app-id`, `stamp`, `normalise-permissions`, `require-manifest`,
 `require-python` (e.g. `3.13`: every input and Python REST handler must carry
-`python.required`/`python.version`), `dist`.
+`python.required`/`python.version`), `runtime-python` and `check-vendored-python`
+(as for the composite action), `dist`.
 
 ### Splunk in Docker: `splunk-docker/*`
 
