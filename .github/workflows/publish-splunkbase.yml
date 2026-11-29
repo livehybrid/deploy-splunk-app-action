@@ -55,6 +55,10 @@ on:
         description: Run even while SPLUNKBASE_PUBLISH_ENABLED is not set (deliberate manual publish).
         type: boolean
         default: false
+      allow_archived:
+        description: Upload even though the Splunkbase listing is archived (deliberate, per run).
+        type: boolean
+        default: false
       package_id:
         description: Finish an earlier upload that timed out in validation (skips the upload).
         type: string
@@ -125,6 +129,7 @@ jobs:
           CIM_VERSIONS: ${{ inputs.cim_versions }}
           VISIBLE: ${{ inputs.visible }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ALLOW_ARCHIVED: ${{ inputs.allow_archived }}
           PACKAGE_ID: ${{ inputs.package_id }}
           TIMEOUT: ${{ inputs.timeout_seconds }}
           NOTES: ${{ inputs.release_notes }}
@@ -139,5 +144,6 @@ jobs:
                 --release-notes "${NOTES:-Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG}")
           [ "$VISIBLE" = "true" ] || args+=(--hidden)
           [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+          [ "$ALLOW_ARCHIVED" = "true" ] && args+=(--allow-archived)
           [ -n "$PACKAGE_ID" ] && args+=(--package-id "$PACKAGE_ID")
           python3 .splunkbase-tooling/splunkbase-publish/publish.py "${args[@]}"

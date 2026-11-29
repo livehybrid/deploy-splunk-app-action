@@ -137,6 +137,12 @@ def test_archived_listing_refuses(tmp_path):
     assert fake.sent("POST") == []
 
 
+def test_archived_listing_uploads_only_with_allow_archived(tmp_path):
+    fake = FakeSplunkbase(archived=True)
+    run(fake, args_for(make_package(tmp_path), allow_archived=True))
+    assert len(fake.sent("POST")) >= 1
+
+
 def test_older_version_refuses(tmp_path):
     fake = FakeSplunkbase(releases=("1.2.1+6ffd30d", "1.3.0"))
     with pytest.raises(publish.PublishError, match="older than the newest"):
