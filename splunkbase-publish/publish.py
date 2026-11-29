@@ -7,7 +7,8 @@ The flow mirrors the publisher Splunk use for their own add-on
 
   1. Checks against the PUBLIC listing, before anything is sent:
        - the package's app id matches the listing's appid (wrong listing: stop)
-       - the listing is not archived
+       - the listing is not archived (unless --allow-archived: an owner's deliberate
+         upload to an archived listing, e.g. to bring it back)
        - the version is not already published (already there: success, so
          re-running a tag pipeline is a no-op)
        - the version is newer than the newest published release
@@ -278,7 +279,7 @@ class Splunkbase:
 # --------------------------------------------------------------------------
 # Orchestration
 # --------------------------------------------------------------------------
-def preflight(sb, app_id, version):
+def preflight(sb, app_id, version, allow_archived=False):
     """Listing checks. Returns 'publish' or 'already-published'. Raises on any mismatch."""
     listing = sb.listing()
     listed_id = listing.get("appid")
@@ -286,7 +287,9 @@ def preflight(sb, app_id, version):
         raise PublishError(f"Splunkbase listing {sb.app_id} is '{listed_id}' but the package is '{app_id}'. "
                            "Wrong app id for this package, refusing to upload.")
     if listing.get("is_archived"):
-        raise PublishError(f"Splunkbase listing {sb.app_id} ('{listed_id}') is archived.")
+        if not allow_archived:
+            raise PublishError(f"Splunkbase listing {sb.app_id} ('{listed_id}') is archived.")
+        summary(f"Splunkbase listing {sb.app_id} ('{listed_id}') is archived; continuing because --allow-archived was given.")
     published = sb.releases()
     if version in published:
         return "already-published"
@@ -322,7 +325,7 @@ def run(args, transport=urllib_transport, sleep=time.sleep, clock=time.monotonic
     print(f"Package {package.name}: app '{app_id}' version '{version}' -> Splunkbase listing {args.app_id}")
 
     if not args.package_id:
-        if preflight(sb, app_id, version) == "already-published":
+        if preflight(sb, app_id, version, args.allow_archived) == "already-published":
             summary(f"Splunkbase {args.app_id}: '{version}' is already published, nothing to do.")
             return 0
 
@@ -362,6 +365,8 @@ def parse_args(argv=None):
     p.add_argument("--release-notes", default="", help="Release notes shown on Splunkbase")
     p.add_argument("--hidden", action="store_true", help="Upload and validate, but leave the release hidden")
     p.add_argument("--dry-run", action="store_true", help="Listing checks and login only, upload nothing")
+    p.add_argument("--allow-archived", action="store_true",
+                   help="Upload even though the listing is archived (deliberate, per run; never a default)")
     p.add_argument("--package-id", default="", help="Resume an earlier upload: skip it, poll and publish")
     p.add_argument("--timeout", type=int, default=1800, help="Seconds to wait for validation (default 1800)")
     p.add_argument("--poll-interval", type=int, default=15, help="Seconds between validation polls")
