@@ -26,6 +26,10 @@ runs:
   steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # Full history and tags, so an untagged build is stamped from the last release tag.
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -49,8 +53,15 @@ runs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG_VERSION=${GITHUB_REF#refs/tags/v}
           else
-            TAG_VERSION="1.0.0"
+            # Untagged build: stamp from the newest release tag reachable from HEAD (vX.Y.Z), so
+            # an installed build never reads as older than the release it was built after.
+            LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)
+            TAG_VERSION="${LAST_TAG#v}"
+            if [[ -z "$TAG_VERSION" ]]; then
+              TAG_VERSION="1.0.0"
+            fi
           fi
+          echo "Version: ${TAG_VERSION}+${SHORT_COMMIT_HASH}"
           VERSION_WITH_HASH="${TAG_VERSION}+${SHORT_COMMIT_HASH}"
           echo "VERSION_WITH_HASH=${VERSION_WITH_HASH}" >> $GITHUB_OUTPUT
 
