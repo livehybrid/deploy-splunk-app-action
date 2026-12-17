@@ -8,6 +8,7 @@ import configparser
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -351,3 +352,130 @@ def test_warn_mode_reports_without_failing(tmp_path):
     dist(lib, "grpcio", "1.80.1", ">=3.9", tags=("cp39-cp39-manylinux2014_x86_64",))
     res = run_check(tmp_path / "TA-x", "--mode", "warn")
     assert res.returncode == 0 and "::warning::" in res.stdout
+
+
+# ---------------------------------------------------------------- rest handler names
+# Read back through configparser and the directory listing, never through the script.
+
+COLLISION = ROOT / "tests" / "fixtures" / "rest-collision"
+NAMES = SCRIPTS / "namespace_rest_handlers.py"
+
+
+def run_names(root, mode):
+    return subprocess.run([sys.executable, str(NAMES), str(root), "--mode", mode],
+                          capture_output=True, text=True)
+
+
+def handlerfiles(app):
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.read(app / "default" / "restmap.conf")
+    return {s: cp[s]["handlerfile"] for s in cp.sections() if s.startswith("admin_external:")}
+
+
+@pytest.fixture
+def two_apps(tmp_path):
+    out = tmp_path / "output"
+    for a in ("TA-selftest-alpha", "TA-selftest-beta"):
+        shutil.copytree(COLLISION / a, out / a)
+    return out
+
+
+def test_fixture_apps_collide_before_the_fix(two_apps):
+    # Positive control: the shared name the self-test depends on is really shared.
+    a, b = (handlerfiles(two_apps / x) for x in ("TA-selftest-alpha", "TA-selftest-beta"))
+    assert set(a.values()) == set(b.values()) == {"selftest_whoami.py"}
+
+
+def test_namespace_gives_each_app_its_own_handler_file(two_apps):
+    res = run_names(two_apps, "namespace")
+    assert res.returncode == 0, res.stdout + res.stderr
+    names = {}
+    for app in sorted(two_apps.iterdir()):
+        (stanza, f), = handlerfiles(app).items()
+        names[app.name] = f
+        # The restmap points at a file that exists, and the old one is gone.
+        assert sorted(p.name for p in (app / "bin").iterdir()) == [f]
+    assert names == {"TA-selftest-alpha": "TA-selftest-alpha_selftest_whoami.py",
+                     "TA-selftest-beta": "TA-selftest-beta_selftest_whoami.py"}
+    # The rest of restmap.conf is untouched.
+    for app in two_apps.iterdir():
+        before = (COLLISION / app.name / "default" / "restmap.conf").read_text().splitlines()
+        after = (app / "default" / "restmap.conf").read_text().splitlines()
+        assert [l for l in before if not l.startswith("handlerfile")] == \
+               [l for l in after if not l.startswith("handlerfile")]
+
+
+def test_namespace_uses_the_ucc_rest_root(two_apps):
+    app = two_apps / "TA-selftest-alpha"
+    gc = app / "appserver" / "static" / "js" / "build"
+    gc.mkdir(parents=True)
+    (gc / "globalConfig.json").write_text(json.dumps({"meta": {"restRoot": "ta_selftest_alpha"}}))
+    assert run_names(app, "namespace").returncode == 0
+    assert list(handlerfiles(app).values()) == ["ta_selftest_alpha_selftest_whoami.py"]
+    assert (app / "bin" / "ta_selftest_alpha_selftest_whoami.py").exists()
+
+
+def test_already_namespaced_handlers_are_left_alone(two_apps):
+    app = two_apps / "TA-selftest-alpha"
+    conf = app / "default" / "restmap.conf"
+    conf.write_text(conf.read_text().replace("selftest_whoami.py", "ta_selftest_alpha_rh_x.py"))
+    (app / "bin" / "selftest_whoami.py").rename(app / "bin" / "ta_selftest_alpha_rh_x.py")
+    before = conf.read_text()
+    res = run_names(app, "namespace")
+    assert res.returncode == 0 and conf.read_text() == before
+    assert sorted(p.name for p in (app / "bin").iterdir()) == ["ta_selftest_alpha_rh_x.py"]
+
+
+def test_require_fails_and_changes_nothing(two_apps):
+    before = {p: p.read_bytes() for p in two_apps.rglob("*") if p.is_file()}
+    res = run_names(two_apps, "require")
+    assert res.returncode == 1 and res.stdout.count("::error::") == 2, res.stdout
+    assert {p: p.read_bytes() for p in two_apps.rglob("*") if p.is_file()} == before
+
+
+def test_off_changes_nothing(two_apps):
+    before = {p: p.read_bytes() for p in two_apps.rglob("*") if p.is_file()}
+    assert run_names(two_apps, "off").returncode == 0
+    assert {p: p.read_bytes() for p in two_apps.rglob("*") if p.is_file()} == before
+
+
+def test_a_handler_imported_by_another_module_is_refused(two_apps):
+    app = two_apps / "TA-selftest-alpha"
+    (app / "bin" / "helper.py").write_text("from selftest_whoami import WhoAmI\n")
+    res = run_names(app, "namespace")
+    assert res.returncode == 1 and "imported by bin/helper.py" in res.stdout, res.stdout
+    assert (app / "bin" / "selftest_whoami.py").exists()
+    assert list(handlerfiles(app).values()) == ["selftest_whoami.py"]
+
+
+def test_one_file_behind_two_stanzas_is_renamed_once(two_apps):
+    app = two_apps / "TA-selftest-alpha"
+    conf = app / "default" / "restmap.conf"
+    conf.write_text(conf.read_text() + "\n[admin_external:ta_selftest_alpha_other]\nhandlertype = python\n"
+                    "handlerfile = selftest_whoami.py\nhandleractions = list\n")
+    assert run_names(app, "namespace").returncode == 0
+    assert set(handlerfiles(app).values()) == {"TA-selftest-alpha_selftest_whoami.py"}
+    assert len(handlerfiles(app)) == 2
+
+
+def test_other_stanzas_keep_their_handlerfile(two_apps):
+    app = two_apps / "TA-selftest-alpha"
+    conf = app / "default" / "restmap.conf"
+    conf.write_text(conf.read_text() + "\n[script:legacy]\nhandlerfile = selftest_whoami.py\n")
+    assert run_names(app, "namespace").returncode == 0
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.read(conf)
+    assert cp["script:legacy"]["handlerfile"] == "selftest_whoami.py"
+
+
+def test_the_composite_action_runs_the_namespace_step_by_default():
+    text = (ROOT / "action.yml").read_text()
+    default = re.search(r"\n  rest-handler-names:\n(?:    .*\n)+?    default: (\S+)", text)
+    assert default and default.group(1) == "namespace"
+    step = text[text.index("REST handler files are namespaced to the app"):]
+    step = step[:step.index("\n      - name:")]
+    assert "MODE: ${{ inputs.rest-handler-names }}" in step
+    assert 'scripts/namespace_rest_handlers.py" output --mode "$MODE"' in step
+    # Before packaging, which moves output/<app> away.
+    assert text.index("REST handler files are namespaced") < text.index("Generate Package tarball")
+    assert text.index("Generate app with ucc-gen") < text.index("REST handler files are namespaced")

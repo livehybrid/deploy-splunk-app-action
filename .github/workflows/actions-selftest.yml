@@ -1,5 +1,5 @@
 # Self-test for the composite actions: splunk-versions, app-version, app-package,
-# splunk-docker/* and playwright. Every action runs from this checkout (./<action>),
+# splunk-docker/*, playwright and the root action's REST handler naming. Every action runs from this checkout (./<action>),
 # so a pull request tests its own change, and each guard has a negative case that
 # must fail (continue-on-error plus an outcome check), with a positive control
 # proving the negative step really ran.
@@ -378,6 +378,73 @@ jobs:
       - name: Nothing left running
         if: always()
         run: '[ -z "$(docker ps -q --filter name=selftest_splunk)" ]'
+
+  rest-handler-names:
+    # Two apps whose admin_external handlers share a file name (as four estate TAs share
+    # bin/ucc_settings_list_handler.py). splunkd answers both stanzas with one copy, so
+    # unfixed, one app is served by the other's file and the own-app check must fail.
+    # After the action's namespace step each app answers for itself. Who answered is read
+    # from the path of the handler file that ran, not from restmap.conf.
+    needs: versions
+    runs-on: ${{ fromJSON(needs.versions.outputs.runners)[matrix.splunk] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        splunk: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./splunk-docker/free-disk
+      - name: Stage the colliding apps as built
+        run: mkdir -p stage-rc && cp -r tests/fixtures/rest-collision/TA-selftest-alpha tests/fixtures/rest-collision/TA-selftest-beta stage-rc/
+      - name: Start Splunk with the unfixed apps
+        uses: ./splunk-docker/start
+        with:
+          version: ${{ matrix.splunk }}
+          working-directory: tests/fixtures/rest-collision
+          app-dir: stage-rc
+          app-dir-mode: "755"
+          kvstore: ignore
+      - name: Unfixed apps collide (positive control)
+        run: python3 tests/fixtures/rest-collision/whoami.py --expect collision
+      - name: The own-app check must fail on the unfixed apps
+        id: unfixed
+        continue-on-error: true
+        run: python3 tests/fixtures/rest-collision/whoami.py --expect own
+      - name: Stop the unfixed Splunk
+        uses: ./splunk-docker/teardown
+        with:
+          working-directory: tests/fixtures/rest-collision
+
+      - name: Namespace the handler files (the composite action's step)
+        run: python3 scripts/namespace_rest_handlers.py stage-rc --mode namespace
+      - name: Start Splunk with the fixed apps
+        uses: ./splunk-docker/start
+        with:
+          version: ${{ matrix.splunk }}
+          working-directory: tests/fixtures/rest-collision
+          app-dir: stage-rc
+          app-dir-mode: "755"
+          kvstore: ignore
+      - name: Each app answers for itself
+        run: python3 tests/fixtures/rest-collision/whoami.py --expect own
+      - name: The unfixed check really failed
+        env:
+          UNFIXED: ${{ steps.unfixed.outcome }}
+        run: |
+          echo "unfixed=$UNFIXED"
+          [ "$UNFIXED" = failure ]
+
+      - name: Splunk logs on failure
+        if: failure()
+        uses: ./splunk-docker/logs
+        with:
+          working-directory: tests/fixtures/rest-collision
+          container: selftest_rc
+      - name: Tear down
+        if: always()
+        uses: ./splunk-docker/teardown
+        with:
+          working-directory: tests/fixtures/rest-collision
 
   kvstore-guard:
     # The KV store check must fail where the KV store really is broken: Splunk 10.4

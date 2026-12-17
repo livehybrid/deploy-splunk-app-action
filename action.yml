@@ -20,6 +20,14 @@ inputs:
       off: skip.
     required: false
     default: require
+  rest-handler-names:
+    description: >-
+      namespace: rename any [admin_external:*] handler file that does not start with the app's
+      restRoot to <restRoot>_<name> (splunkd finds handlerfile by bare name across every app,
+      so two add-ons shipping bin/ucc_settings_list_handler.py answer each other's endpoint).
+      require: fail instead of renaming. off: leave restmap.conf as the build wrote it.
+    required: false
+    default: namespace
 
 runs:
   using: "composite"
@@ -69,6 +77,13 @@ runs:
         uses: splunk/addonfactory-ucc-generator-action@v3.0.0
         with:
           version: ${{ steps.version.outputs.VERSION_WITH_HASH }}
+
+      - name: REST handler files are namespaced to the app
+        if: inputs.rest-handler-names != 'off'
+        shell: bash
+        env:
+          MODE: ${{ inputs.rest-handler-names }}
+        run: python3 "${{ github.action_path }}/scripts/namespace_rest_handlers.py" output --mode "$MODE"
 
       - name: Bundled certifi does not trust the compromised eMudhra root
         shell: bash
