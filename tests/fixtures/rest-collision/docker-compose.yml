@@ -1,0 +1,21 @@
+# REST handler collision self-test: two apps whose admin_external handlers share a file name.
+services:
+  splunk:
+    image: splunk/splunk:${SPLUNK_IMAGE_TAG:?set by splunk-docker/start}
+    container_name: selftest_rc
+    hostname: splunk
+    environment:
+      SPLUNK_START_ARGS: --accept-license
+      SPLUNK_GENERAL_TERMS: --accept-sgt-current-at-splunk-com
+      SPLUNK_PASSWORD: Changeme1!
+    ports:
+      - "8089:8089"
+    volumes:
+      - ../../../stage-rc/TA-selftest-alpha:/opt/splunk/etc/apps/TA-selftest-alpha
+      - ../../../stage-rc/TA-selftest-beta:/opt/splunk/etc/apps/TA-selftest-beta
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:8089/services/server/info", "-u", "admin:Changeme1!"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 30s

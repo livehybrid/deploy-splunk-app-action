@@ -36,11 +36,23 @@ Builds a UCC add-on with `ucc-gen`, packages it as a tarball versioned
 | `python-version` | Python that runs `ucc-gen`; pip vendors libraries for this interpreter, so match the runtime. | No | `3.13` |
 | `runtime-python` | Python the add-on runs on in Splunk (`python.required`). | No | `3.13` |
 | `check-vendored-python` | `require`, `warn` or `off`: vendored libraries must admit `runtime-python` (Requires-Python) and carry no compiled extension for another Python. | No | `require` |
+| `rest-handler-names` | `namespace`, `require` or `off`: every `[admin_external:*]` handler file must start with the app's restRoot. `namespace` renames the others to `<restRoot>_<name>`; `require` fails instead. | No | `namespace` |
 
 Every supported Splunk (10.4+) runs add-ons on Python 3.13. An add-on built on 3.9
 ships 3.9 wheels: grpcio (pulled in by solnlib's OpenTelemetry exporter) arrives as
 `grpc/_cython/cygrpc.cpython-39-x86_64-linux-gnu.so`, which 3.13 cannot load. The
 vendored-libraries check also prints every vendored distribution and version.
+
+splunkd finds a REST handler's `handlerfile` by its bare file name across the `bin/`
+of every installed app, and serves every stanza naming that file with the one copy it
+picked. Two add-ons that both ship `bin/ucc_settings_list_handler.py` answer each
+other's settings endpoint with one app's code and conf namespace (TA-octopusenergy's
+proxy settings returned 500 "Could not find object id=proxy" once
+TA-cloudflare-traffic-analytics was installed, 17 Dec 2026), whatever
+`handlerpersistentmode` says. UCC's generated handlers are already
+`<restRoot>_rh_*.py`; `rest-handler-names` gives the app's own handlers the same
+prefix after `ucc-gen`. A handler another module imports by name is refused rather
+than renamed.
 
 It uploads the artifact `dist` for later jobs to consume. It declares no
 outputs, and it does **not** run AppInspect: that is the `appinspect-cli`
