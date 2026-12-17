@@ -5,6 +5,7 @@ jobs:
   publish-gh:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container: cimg/go:1.19
     permissions:
       contents: write

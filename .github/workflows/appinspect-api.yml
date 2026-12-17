@@ -18,6 +18,7 @@ jobs:
     # so the Splunkbase auth below can only fail. CLI AppInspect still runs.
     if: github.actor != 'dependabot[bot]'
     runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
     steps:
       # Must come BEFORE download-artifact, so the artifact is not disturbed.
       #
