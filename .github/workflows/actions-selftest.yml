@@ -24,6 +24,7 @@ concurrency:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -34,6 +35,7 @@ jobs:
 
   versions:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.v.outputs.matrix }}
       images: ${{ steps.v.outputs.images }}
@@ -69,6 +71,7 @@ jobs:
     # publish-splunkbase.yml reads its default compatibility list through a sparse
     # checkout of this repo. Same checkout, same command, at this commit.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -91,6 +94,7 @@ jobs:
 
   package:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -255,6 +259,7 @@ jobs:
   splunk:
     needs: versions
     runs-on: ${{ fromJSON(needs.versions.outputs.runners)[matrix.splunk] }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -387,6 +392,7 @@ jobs:
     # from the path of the handler file that ran, not from restmap.conf.
     needs: versions
     runs-on: ${{ fromJSON(needs.versions.outputs.runners)[matrix.splunk] }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -455,6 +461,7 @@ jobs:
     # on ubuntu-24.04 (kernel 7.0, SERVER-121912). If GitHub's kernel or Splunk's
     # MongoDB changes, this goes red and the runners map in splunk-versions.json can go.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: ./splunk-docker/free-disk

@@ -16,6 +16,7 @@ jobs:
     convert-tags:
         name: Convert Included Tags to Matrix Format
         runs-on: ${{ inputs.runs-on }}
+        timeout-minutes: 5
         outputs:
           matrix-tags: ${{ steps.convert.outputs.matrix-tags }}
         steps:
@@ -29,6 +30,7 @@ jobs:
 
     appinspect:
       runs-on: ${{ inputs.runs-on }}
+      timeout-minutes: 15
       needs: convert-tags
       strategy:
         fail-fast: false

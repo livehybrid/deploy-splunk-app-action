@@ -24,6 +24,7 @@ jobs:
   splunkbase-publish:
     # ubuntu-24.04: ubuntu-latest (26.04) has no Python 3.9.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +42,7 @@ jobs:
     # The guard must fail on a bundle that still trusts emSign ECC Root CA - G3
     # and pass on certifi 2026.10.19, using the real published wheels.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
