@@ -416,7 +416,11 @@ jobs:
           working-directory: tests/fixtures/rest-collision
 
       - name: Namespace the handler files (the composite action's step)
-        run: python3 scripts/namespace_rest_handlers.py stage-rc --mode namespace
+        # Fresh copies: the Splunk container took ownership of the first stage.
+        run: |
+          sudo rm -r -f stage-rc
+          mkdir -p stage-rc && cp -r tests/fixtures/rest-collision/TA-selftest-alpha tests/fixtures/rest-collision/TA-selftest-beta stage-rc/
+          python3 scripts/namespace_rest_handlers.py stage-rc --mode namespace
       - name: Start Splunk with the fixed apps
         uses: ./splunk-docker/start
         with:
