@@ -27,9 +27,19 @@ inputs:
     required: false
     default: derived
   branch-version:
-    description: The same branch-version given to app-version (the verify step recomputes the version itself).
+    description: >-
+      The same branch-version given to app-version (the verify step recomputes the version itself).
+      Default "describe": the latest v* tag via git describe, as in app-version.
     required: false
-    default: "1.0.0"
+    default: describe
+  rest-handler-names:
+    description: >-
+      namespace: rename any [admin_external:*] handler file that does not start with the app's
+      restRoot to <restRoot>_<name> (splunkd finds handlerfile by bare name across every app,
+      so two add-ons shipping bin/ucc_settings_list_handler.py answer each other's endpoint).
+      require: fail instead of renaming. off: leave restmap.conf as the build wrote it.
+    required: false
+    default: namespace
   stamp:
     description: "false leaves app.conf/app.manifest as the build wrote them (e.g. ucc-gen already stamped)."
     required: false
@@ -95,6 +105,14 @@ runs:
           keep)    python3 "$GITHUB_ACTION_PATH/../scripts/stamp_app_version.py" "$APP_DIR" "$VERSION" keep ;;
           *)       echo "::error::build-scheme must be derived or keep"; exit 1 ;;
         esac
+
+    - name: REST handler files are namespaced to the app
+      if: inputs.rest-handler-names != 'off'
+      shell: bash
+      env:
+        APP_DIR: ${{ inputs.app-dir }}
+        MODE: ${{ inputs.rest-handler-names }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/namespace_rest_handlers.py" "$APP_DIR" --mode "$MODE"
 
     - name: Bundled certifi does not trust the compromised eMudhra root
       if: inputs.check-certifi == 'true'
