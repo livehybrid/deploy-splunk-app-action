@@ -219,16 +219,27 @@ jobs:
 ### Versioning and packaging: `app-version`, `app-package`
 
 `app-version` (before your build) outputs `TAG_VERSION`, `VERSION_WITH_HASH`
-(`<tag>+<sha7>`, or `<branch-version>+<sha7>` off a tag; `branch-version:
-describe` uses `git describe`) and `BUILD` (MAJ*10000+MIN*100+PATCH). Your own
+(`<tag>+<sha7>`, or `<branch-version>+<sha7>` off a tag; `branch-version`
+defaults to `describe`, the latest `v*` tag via `git describe`, or
+`0.0.0-g<sha7>` with no tag; pass a fixed version such as `1.0.0` to pin it)
+and `BUILD` (MAJ*10000+MIN*100+PATCH). Your own
 build step stays in your repo. `app-package` (after it) stamps `[launcher]` and
 `[id]` version, `[install] build` and `app.manifest`, normalises permissions,
 writes `dist/<app>-<version>.tar.gz` and verifies the tarball against a version
 it recomputes from the ref and git itself. Inputs: `app-dir` (required),
 `app-id`, `stamp`, `normalise-permissions`, `require-manifest`,
+`rest-handler-names` (`namespace`, `require` or `off`, default `namespace`, as for
+the composite action: runs before the tarball is made), `branch-version` (as
+for `app-version`; give both the same value),
 `require-python` (e.g. `3.13`: every input and Python REST handler must carry
 `python.required`/`python.version`), `runtime-python` and `check-vendored-python`
 (as for the composite action), `dist`.
+
+**Changed:** `app-package` now renames REST handler files to `<restRoot>_<name>`
+like the composite action does (set `rest-handler-names: off` to opt out), and
+`branch-version` defaults to `describe` in both sub-actions, so untagged builds
+read `<last tag>-<n>-g<sha>+<sha7>` instead of `1.0.0+<sha7>`. Callers that want
+the old stamp pass `branch-version: "1.0.0"` to both actions.
 
 ### Splunk in Docker: `splunk-docker/*`
 
