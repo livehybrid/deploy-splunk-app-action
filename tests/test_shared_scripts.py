@@ -574,7 +574,7 @@ def test_verify_defaults_to_describe_when_branch_version_is_unset(repo):
     tag_repo(r, "v3.4.5")
     sha = subprocess.run(["git", "-C", str(r), "log", "-1", "--format=%h"], capture_output=True,
                          text=True, check=True).stdout.strip()
-    v = f"3.4.5-1-g{sha}+{sha}"
+    v = f"3.4.5+{sha}"  # describe = the last v* tag only (--abbrev=0), one commit past it
     t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, "30405"), v)
     env = {k: val for k, val in os.environ.items() if k != "BRANCH_VERSION"}
     res = subprocess.run([sys.executable, str(SCRIPTS / "verify_package.py"), str(t), "TA-selftest"],
