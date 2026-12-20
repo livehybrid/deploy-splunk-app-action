@@ -238,7 +238,7 @@ for `app-version`; give both the same value),
 **Changed:** `app-package` now renames REST handler files to `<restRoot>_<name>`
 like the composite action does (set `rest-handler-names: off` to opt out), and
 `branch-version` defaults to `describe` in both sub-actions, so untagged builds
-read `<last tag>-<n>-g<sha>+<sha7>` instead of `1.0.0+<sha7>`. Callers that want
+read `<last tag>+<sha7>` instead of `1.0.0+<sha7>`. Callers that want
 the old stamp pass `branch-version: "1.0.0"` to both actions.
 
 ### Splunk in Docker: `splunk-docker/*`

@@ -30,7 +30,7 @@ def expected_version():
     if ref.startswith("refs/tags/v"):
         base = ref[len("refs/tags/v"):]
     elif (ENV.get("BRANCH_VERSION") or "describe") == "describe":
-        d = git("describe", "--tags", "--match", "v*")
+        d = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD")
         base = d[1:] if d.startswith("v") else f"0.0.0-g{short}"
     else:
         base = ENV["BRANCH_VERSION"]

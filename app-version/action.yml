@@ -43,7 +43,7 @@ runs:
           V="${REF#refs/tags/v}"
         elif [ "$BRANCH_VERSION" = describe ]; then
           git fetch --unshallow --tags 2>/dev/null || git fetch --tags 2>/dev/null || true
-          D=$(git describe --tags --match "v*" 2>/dev/null || true)
+          D=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)
           if [[ "$D" == v* ]]; then V="${D#v}"; else V="0.0.0-g${SHORT}"; fi
         else
           V="$BRANCH_VERSION"
