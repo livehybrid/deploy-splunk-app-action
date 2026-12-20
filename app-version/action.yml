@@ -1,6 +1,6 @@
 name: Determine version
 description: >-
-  The app version for this ref: <tag>+<sha7> on a v* tag, <branch-version>+<sha7> otherwise, and
+  The app version for this ref: <tag>+<sha7> on a v* tag, <branch-version>+<sha7> otherwise (default: the latest v* tag via git describe), and
   [install] build = MAJ*10000 + MIN*100 + PATCH from the numeric part, so build rises every release
   (browsers cache app JS by build).
 author: Will Searle <splunk@livehybrid.com>
@@ -8,10 +8,11 @@ author: Will Searle <splunk@livehybrid.com>
 inputs:
   branch-version:
     description: >-
-      Version for non-tag builds. "describe" derives it from the latest v* tag (git describe), so
-      branch artefacts never sort below the last release.
+      Version for non-tag builds. The default, "describe", derives it from the latest v* tag (git
+      describe, unshallowing first; 0.0.0-g<sha> when there is none), so branch artefacts never sort
+      below the last release. Give a fixed version such as 1.0.0 to pin it.
     required: false
-    default: "1.0.0"
+    default: describe
   ref:
     description: Git ref to version (default the run's ref). Exposed for the self-test.
     required: false
@@ -42,7 +43,7 @@ runs:
           V="${REF#refs/tags/v}"
         elif [ "$BRANCH_VERSION" = describe ]; then
           git fetch --unshallow --tags 2>/dev/null || git fetch --tags 2>/dev/null || true
-          D=$(git describe --tags --match "v*" 2>/dev/null || true)
+          D=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)
           if [[ "$D" == v* ]]; then V="${D#v}"; else V="0.0.0-g${SHORT}"; fi
         else
           V="$BRANCH_VERSION"

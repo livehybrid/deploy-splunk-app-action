@@ -101,6 +101,11 @@ jobs:
       - name: Branch version
         id: branch
         uses: ./app-version
+      - name: Pinned branch version
+        id: pinned
+        uses: ./app-version
+        with:
+          branch-version: "1.0.0"
       - name: Tag version
         id: tag
         uses: ./app-version
@@ -109,13 +114,18 @@ jobs:
       - name: Version outputs
         env:
           B_V: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
-          B_B: ${{ steps.branch.outputs.BUILD }}
+          P_V: ${{ steps.pinned.outputs.VERSION_WITH_HASH }}
+          P_B: ${{ steps.pinned.outputs.BUILD }}
           T_V: ${{ steps.tag.outputs.VERSION_WITH_HASH }}
           T_B: ${{ steps.tag.outputs.BUILD }}
           T_T: ${{ steps.tag.outputs.TAG_VERSION }}
         run: |
           sha=$(git log -1 --format=%h)
-          [ "$B_V" = "1.0.0+$sha" ] && [ "$B_B" = 10000 ] || { echo "::error::branch: $B_V $B_B"; exit 1; }
+          # the default branch-version is describe, not the old fixed 1.0.0
+          D=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)
+          if [[ "$D" == v* ]]; then want="${D#v}+$sha"; else want="0.0.0-g$sha+$sha"; fi
+          [ "$B_V" = "$want" ] || { echo "::error::branch (default describe): $B_V want $want"; exit 1; }
+          [ "$P_V" = "1.0.0+$sha" ] && [ "$P_B" = 10000 ] || { echo "::error::pinned: $P_V $P_B"; exit 1; }
           [ "$T_V" = "2.13.7+$sha" ] && [ "$T_B" = 21307 ] && [ "$T_T" = 2.13.7 ] || { echo "::error::tag: $T_V $T_B $T_T"; exit 1; }
       - name: Out-of-scheme version is refused
         id: badver

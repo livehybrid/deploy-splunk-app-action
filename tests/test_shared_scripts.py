@@ -200,7 +200,7 @@ def conf(version, build):
 
 
 def verify(repo_dir, tarball, app="TA-selftest", **env):
-    e = {**os.environ, "REF": "refs/heads/feature", **env}
+    e = {**os.environ, "REF": "refs/heads/feature", "BRANCH_VERSION": "1.0.0", **env}  # pinned: the default is describe
     return subprocess.run([sys.executable, str(SCRIPTS / "verify_package.py"), str(tarball), app],
                           cwd=repo_dir, env=e, capture_output=True, text=True)
 
@@ -479,3 +479,104 @@ def test_the_composite_action_runs_the_namespace_step_by_default():
     # Before packaging, which moves output/<app> away.
     assert text.index("REST handler files are namespaced") < text.index("Generate Package tarball")
     assert text.index("Generate app with ucc-gen") < text.index("REST handler files are namespaced")
+
+
+# ---------------------------------------------------------------- app-package rename step
+
+PKG = ROOT / "app-package" / "action.yml"
+STEP_NAME = "REST handler files are namespaced to the app"
+
+
+def step_block(path, name):
+    """The raw text of one composite step, found by name."""
+    text = path.read_text()
+    assert f"- name: {name}" in text, f"{path} has no step named {name!r}"
+    block = text[text.index(f"- name: {name}"):]
+    nxt = block.find("\n    - name:", 1)
+    return block[:nxt] if nxt != -1 else block
+
+
+def run_package_rename_step(app, mode="namespace"):
+    """Run the app-package step's own shell exactly as the runner would, on one app dir."""
+    block = step_block(PKG, STEP_NAME)
+    script = block[block.index("run: ") + 5:].strip()
+    env = {**os.environ, "GITHUB_ACTION_PATH": str(ROOT / "app-package"), "APP_DIR": str(app), "MODE": mode}
+    if "if: inputs.rest-handler-names != 'off'" in block and mode == "off":
+        return None
+    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+
+
+@pytest.fixture
+def ucc_app(tmp_path):
+    app = tmp_path / "stage" / "TA-demo"
+    (app / "bin").mkdir(parents=True)
+    (app / "default").mkdir()
+    (app / "bin" / "ucc_settings_list_handler.py").write_text("# handler\n")
+    (app / "default" / "app.conf").write_text("[id]\nname = TA-demo\n")
+    (app / "default" / "restmap.conf").write_text(
+        "[admin_external:ta_demo_settings]\nhandlertype = python\n"
+        "handlerfile = ucc_settings_list_handler.py\nhandleractions = list\n")
+    gc = app / "appserver" / "static" / "js" / "build"
+    gc.mkdir(parents=True)
+    (gc / "globalConfig.json").write_text(json.dumps({"meta": {"restRoot": "ta_demo"}}))
+    return app
+
+
+def test_app_package_renames_the_rest_handler(ucc_app):
+    res = run_package_rename_step(ucc_app)
+    assert res is not None and res.returncode == 0, (res and res.stdout + res.stderr)
+    new = "ta_demo_ucc_settings_list_handler.py"
+    assert handlerfiles(ucc_app) == {"admin_external:ta_demo_settings": new}
+    assert sorted(p.name for p in (ucc_app / "bin").iterdir()) == [new]
+
+
+def test_app_package_rename_off_leaves_the_app_alone(ucc_app):
+    assert run_package_rename_step(ucc_app, "off") is None  # step is skipped
+    assert handlerfiles(ucc_app) == {"admin_external:ta_demo_settings": "ucc_settings_list_handler.py"}
+    assert [p.name for p in (ucc_app / "bin").iterdir()] == ["ucc_settings_list_handler.py"]
+
+
+def test_app_package_rename_require_fails_without_renaming(ucc_app):
+    res = run_package_rename_step(ucc_app, "require")
+    assert res.returncode != 0
+    assert [p.name for p in (ucc_app / "bin").iterdir()] == ["ucc_settings_list_handler.py"]
+
+
+def test_app_package_rename_runs_before_tarball_and_verify():
+    text = PKG.read_text()
+    default = re.search(r"\n  rest-handler-names:\n(?:    .*\n)+?    default: (\S+)", text)
+    assert default and default.group(1) == "namespace"
+    i = text.index(f"- name: {STEP_NAME}")
+    assert i < text.index("- name: Generate package tarball") < text.index("- name: Verify package metadata")
+    assert 'namespace_rest_handlers.py" "$APP_DIR" --mode "$MODE"' in step_block(PKG, STEP_NAME)
+    assert "MODE: ${{ inputs.rest-handler-names }}" in step_block(PKG, STEP_NAME)
+
+
+# ---------------------------------------------------------------- branch-version default
+
+@pytest.mark.parametrize("path", ["app-version", "app-package"])
+def test_branch_version_defaults_to_describe(path):
+    text = (ROOT / path / "action.yml").read_text()
+    m = re.search(r"\n  branch-version:\n(?:    .*\n)+?    default: \"?(\S+?)\"?\n", text)
+    assert m and m.group(1) == "describe"
+
+
+def tag_repo(r, tag):
+    git = ["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(git + ["tag", tag], check=True)
+    (r / "g").write_text("y")
+    subprocess.run(git + ["add", "g"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "d"], check=True)
+
+
+def test_verify_defaults_to_describe_when_branch_version_is_unset(repo):
+    r, _ = repo
+    tag_repo(r, "v3.4.5")
+    sha = subprocess.run(["git", "-C", str(r), "log", "-1", "--format=%h"], capture_output=True,
+                         text=True, check=True).stdout.strip()
+    v = f"3.4.5+{sha}"  # describe = the last v* tag only (--abbrev=0), one commit past it
+    t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, "30405"), v)
+    env = {k: val for k, val in os.environ.items() if k != "BRANCH_VERSION"}
+    res = subprocess.run([sys.executable, str(SCRIPTS / "verify_package.py"), str(t), "TA-selftest"],
+                         cwd=r, env={**env, "REF": "refs/heads/feature"}, capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr

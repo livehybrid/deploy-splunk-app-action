@@ -2,7 +2,7 @@
 """Verify a packaged Splunk app tarball against the version this ref should carry.
 
 usage: verify_package.py <tarball> <app-id>
-env:   REF (default GITHUB_REF), BRANCH_VERSION (default 1.0.0, or "describe"),
+env:   REF (default GITHUB_REF), BRANCH_VERSION (default "describe", or a fixed version),
        REQUIRE_MANIFEST (default true), REQUIRE_PYTHON (e.g. 3.13; empty skips),
        BUILD_SCHEME (derived: build must be MAJ*10000+MIN*100+PATCH; keep: any positive integer)
 
@@ -29,11 +29,11 @@ def expected_version():
     short = git("log", "-1", "--format=%h")
     if ref.startswith("refs/tags/v"):
         base = ref[len("refs/tags/v"):]
-    elif ENV.get("BRANCH_VERSION", "1.0.0") == "describe":
-        d = git("describe", "--tags", "--match", "v*")
+    elif (ENV.get("BRANCH_VERSION") or "describe") == "describe":
+        d = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD")
         base = d[1:] if d.startswith("v") else f"0.0.0-g{short}"
     else:
-        base = ENV.get("BRANCH_VERSION") or "1.0.0"
+        base = ENV["BRANCH_VERSION"]
     nums = re.split(r"[-+]", base)[0].split(".")
     maj, mn, pat = (int(x) for x in (nums + ["0"])[:3])
     return f"{base}+{short}", str(maj * 10000 + mn * 100 + pat)
