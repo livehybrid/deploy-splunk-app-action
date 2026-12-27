@@ -58,8 +58,10 @@ inputs:
     default: "true"
   require-python:
     description: >-
-      If set (e.g. 3.13), every input stanza and python REST handler must carry
-      python.required = <this> and python.version = python3.
+      If set (e.g. 3.13), every input stanza and python REST handler (admin
+      handlertype = python and every Python [script:...] stanza in restmap.conf,
+      persistent ones included) must carry python.required = <this> and
+      python.version = python3. A list such as "3.9,3.13" does not match.
     required: false
     default: ""
   check-certifi:

@@ -231,8 +231,8 @@ it recomputes from the ref and git itself. Inputs: `app-dir` (required),
 `rest-handler-names` (`namespace`, `require` or `off`, default `namespace`, as for
 the composite action: runs before the tarball is made), `branch-version` (as
 for `app-version`; give both the same value),
-`require-python` (e.g. `3.13`: every input and Python REST handler must carry
-`python.required`/`python.version`), `runtime-python` and `check-vendored-python`
+`require-python` (e.g. `3.13`: every input and Python REST handler, persistent
+`[script:...]` stanzas included, must carry `python.required`/`python.version`), `runtime-python` and `check-vendored-python`
 (as for the composite action), `dist`.
 
 **Changed:** `app-package` now renames REST handler files to `<restRoot>_<name>`
