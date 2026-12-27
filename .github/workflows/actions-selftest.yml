@@ -266,6 +266,43 @@ jobs:
           ls dist-unstamped/*.tar.gz dist-wrong/*.tar.gz
           [ "$BADVER" = failure ] && [ "$UNSTAMPED" = failure ] && [ "$WRONGVER" = failure ]
 
+      - name: Stage apps with a persistent REST handler, pinned and not pinned
+        run: |
+          for n in pinned unpinned; do
+            mkdir -p "persist-$n" && cp -r tests/fixtures/TA-selftest "persist-$n/"
+            printf '[script:selftest_persist]\nmatch = /selftest/persist\nscript = selftest_hello.py\nscripttype = persist\nhandler = selftest_hello.Handler\npassPayload = true\n' \
+              > "persist-$n/TA-selftest/default/restmap.conf"
+          done
+          printf 'python.version = python3\npython.required = 3.13\n' >> persist-pinned/TA-selftest/default/restmap.conf
+      - name: Persistent handler with python.required passes require-python
+        uses: ./app-package
+        with:
+          app-dir: persist-pinned/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.branch.outputs.BUILD }}
+          require-python: "3.13"
+          dist: dist-persist-pinned
+      - name: Persistent handler without python.required must fail require-python
+        id: persistunpinned
+        continue-on-error: true
+        uses: ./app-package
+        with:
+          app-dir: persist-unpinned/TA-selftest
+          version-with-hash: ${{ steps.branch.outputs.VERSION_WITH_HASH }}
+          build: ${{ steps.branch.outputs.BUILD }}
+          require-python: "3.13"
+          dist: dist-persist-unpinned
+      - name: The unpinned persistent handler was refused for that reason
+        env:
+          UNPINNED: ${{ steps.persistunpinned.outcome }}
+        run: |
+          echo "persistunpinned=$UNPINNED"
+          # Positive control: the two apps differ only in the pin, and both reached a tarball.
+          ls dist-persist-pinned/*.tar.gz dist-persist-unpinned/*.tar.gz
+          diff <(tar -xzOf dist-persist-pinned/*.tar.gz TA-selftest/default/restmap.conf | grep -v '^python\.') \
+               <(tar -xzOf dist-persist-unpinned/*.tar.gz TA-selftest/default/restmap.conf)
+          [ "$UNPINNED" = failure ]
+
   splunk:
     needs: versions
     runs-on: ${{ fromJSON(needs.versions.outputs.runners)[matrix.splunk] }}

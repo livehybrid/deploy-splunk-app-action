@@ -273,6 +273,49 @@ def test_verify_require_python(repo):
     assert verify(r, t).returncode == 0
 
 
+PERSIST = ("[script:{n}]\nmatch = /x/{n}\nscript = {n}.py\nscripttype = persist\nhandler = {n}.H\n"
+           "passPayload = true\n{extra}\n")
+PINNED = "python.version = python3\npython.required = 3.13\n"
+
+
+def test_verify_require_python_covers_persistent_script_stanzas(repo):
+    """A persistent [script:...] handler has no handlertype, so it used to pass with
+    python.required missing (splunk_kv_downloader run 52032711842)."""
+    r, sha = repo
+    v = f"1.0.0+{sha}"
+
+    def run(name, restmap):
+        shutil.rmtree(r / "src", ignore_errors=True)
+        t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, "10000"), v,
+                         extra={"default/restmap.conf": restmap})
+        return verify(r, t, REQUIRE_PYTHON="3.13")
+
+    ok = PERSIST.format(n="good", extra=PINNED)
+    # Positive control: a pinned persistent handler passes, so the failures below are the pin.
+    res = run("ok", ok)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for extra, why in (("", "nothing pinned"),
+                       ("python.version = python3\n", "python.required missing"),
+                       ("python.required = 3.13\n", "python.version missing"),
+                       ("python.version = python3\npython.required = 3.9,3.13\n", "a different python.required")):
+        res = run("bad", ok + PERSIST.format(n="bad", extra=extra))
+        assert res.returncode != 0, f"persistent stanza with {why} passed"
+        assert "restmap.conf [script:bad] lacks python.required" in res.stderr, res.stderr
+        assert "[script:good]" not in res.stderr, res.stderr
+
+
+def test_verify_require_python_leaves_non_python_restmap_stanzas_alone(repo):
+    r, sha = repo
+    v = f"1.0.0+{sha}"
+    restmap = ("[script:shell]\nmatch = /x/sh\nscript = run.sh\n\n"
+               "[expose:thing]\npattern = thing\nmethods = GET\n\n"
+               "[admin:notpython]\nmatch = /y\nmembers = z\n\n"
+               + PERSIST.format(n="good", extra=PINNED))
+    t = make_tarball(r, f"TA-selftest-{v}.tar.gz", conf(v, "10000"), v, extra={"default/restmap.conf": restmap})
+    res = verify(r, t, REQUIRE_PYTHON="3.13")
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
 # ---------------------------------------------------------------- check_vendored_python
 
 import check_vendored_python  # noqa: E402

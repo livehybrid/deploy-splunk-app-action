@@ -3,7 +3,8 @@
 
 usage: verify_package.py <tarball> <app-id>
 env:   REF (default GITHUB_REF), BRANCH_VERSION (default "describe", or a fixed version),
-       REQUIRE_MANIFEST (default true), REQUIRE_PYTHON (e.g. 3.13; empty skips),
+       REQUIRE_MANIFEST (default true), REQUIRE_PYTHON (e.g. 3.13; empty skips; covers inputs.conf
+       stanzas, restmap handlertype=python and every Python [script:...] stanza, persistent or not),
        BUILD_SCHEME (derived: build must be MAJ*10000+MIN*100+PATCH; keep: any positive integer)
 
 The expected version is recomputed here from the ref and git, never read from the step that
@@ -44,6 +45,24 @@ def parse(raw):
     c.optionxform = str
     c.read_string(raw)
     return c
+
+
+def is_python_handler(name, pc, s):
+    """True if restmap.conf stanza `s` registers Python code that needs python.required.
+
+    Admin handlers say so with handlertype = python. A [script:...] stanza (persistent
+    or not) is Python unless its `script` is a file with a non-.py extension and it names
+    no `handler` class: a persistent handler has no handlertype, which is how it used to
+    slip past this check.
+    """
+    if name != "restmap.conf":
+        return True
+    if pc.get(s, "handlertype", fallback="") == "python":
+        return True
+    if not s.startswith("script:"):
+        return False
+    script = pc.get(s, "script", fallback="")
+    return script.lower().endswith(".py") or not script or bool(pc.get(s, "handler", fallback=""))
 
 
 def main(path, app):
@@ -90,7 +109,7 @@ def main(path, app):
                 continue
             pc = parse(raw)
             for s in pc.sections():
-                if "://" in s or (name == "restmap.conf" and pc.get(s, "handlertype", fallback="") != "python"):
+                if "://" in s or not is_python_handler(name, pc, s):
                     continue
                 if (pc.get(s, "python.required", fallback=None) != py
                         or pc.get(s, "python.version", fallback=None) != "python3"):
